@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,16 +37,24 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,7 +84,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -164,6 +176,7 @@ fun MediaHubApp(
     val textSecondary = if (isLightTheme) Color(0xFF475569) else Color(0xFF9EA6B8)
 
     var selectedTab by remember { mutableIntStateOf(if (initialSharedUrl != null) 2 else 0) }
+    var categories by remember { mutableStateOf(loadCategories(prefs)) }
     var categoryFilter by remember { mutableStateOf("Tümü") }
     var sortMode by remember { mutableStateOf("Varsayılan") }
     var searchQuery by remember { mutableStateOf("") }
@@ -172,21 +185,32 @@ fun MediaHubApp(
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var showSettings by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showCategoryDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<MediaSourceItem?>(null) }
 
     var aiPrompt by remember { mutableStateOf("") }
-    var aiCategory by remember { mutableStateOf("Spor") }
+    var aiCategory by remember { mutableStateOf(categories.firstOrNull() ?: "Spor") }
     var isSearchingAi by remember { mutableStateOf(false) }
     var aiSuggestions by remember { mutableStateOf<List<MediaSourceItem>>(emptyList()) }
 
     var newTitle by remember { mutableStateOf("") }
-    var newCategory by remember { mutableStateOf("Haberler") }
+    var newCategory by remember { mutableStateOf(categories.getOrElse(1) { categories.firstOrNull() ?: "Haberler" }) }
     var newUrl by remember { mutableStateOf(initialSharedUrl ?: "") }
     var newNote by remember { mutableStateOf("") }
 
     fun updateSources(next: List<MediaSourceItem>) {
         sources = next
         saveMediaSources(prefs, next)
+    }
+
+    fun updateCategories(next: List<String>) {
+        val cleaned = next.map { it.trim() }.filter { it.isNotBlank() && it != "Tümü" }.distinct()
+        val finalCats = if (cleaned.isEmpty()) defaultCategories() else cleaned
+        categories = finalCats
+        saveCategories(prefs, finalCats)
+        if (categoryFilter != "Tümü" && categoryFilter !in finalCats) categoryFilter = "Tümü"
+        if (newCategory !in finalCats) newCategory = finalCats.first()
+        if (aiCategory !in finalCats) aiCategory = finalCats.first()
     }
 
     fun incrementOpenCount(id: String) {
@@ -261,11 +285,14 @@ fun MediaHubApp(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Medya Hub v1.1", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Spor • Haberler • Sosyal Medya", color = textSecondary, fontSize = 11.sp)
+                        Text("Medya Hub v1.2", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("${categories.size} Kategori • ${sources.size} Kaynak", color = textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showCategoryDialog = true }) {
+                        Icon(Icons.Default.Category, contentDescription = "Kategoriler", tint = Color(0xFF8B5CF6))
+                    }
                     IconButton(onClick = { showBackupDialog = true }) {
                         Icon(Icons.Default.Backup, contentDescription = "Yedekle", tint = Color(0xFF16A34A))
                     }
@@ -322,19 +349,37 @@ fun MediaHubApp(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Spor, haber veya kaynak ara...", color = textSecondary, fontSize = 13.sp) },
+                        placeholder = { Text("Spor, haber, kategori veya site ara...", color = textSecondary, fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = textSecondary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     )
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Tümü", "Spor", "Haberler", "Sosyal").forEach { cat ->
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = categoryFilter == "Tümü",
+                                onClick = { categoryFilter = "Tümü" },
+                                label = { Text("Tümü", fontSize = 11.sp) }
+                            )
+                        }
+                        items(categories) { cat ->
                             FilterChip(
                                 selected = categoryFilter == cat,
                                 onClick = { categoryFilter = cat },
                                 label = { Text(cat, fontSize = 11.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showCategoryDialog = true },
+                                label = { Text("+ Kategori", fontSize = 11.sp, color = Color(0xFF0A84FF)) }
                             )
                         }
                     }
@@ -354,6 +399,7 @@ fun MediaHubApp(
                             val catOk = categoryFilter == "Tümü" || item.category == categoryFilter
                             val qOk = searchQuery.isBlank() ||
                                 item.title.contains(searchQuery, true) ||
+                                item.category.contains(searchQuery, true) ||
                                 item.note.contains(searchQuery, true) ||
                                 item.url.contains(searchQuery, true)
                             catOk && qOk
@@ -435,7 +481,12 @@ fun MediaHubApp(
                         modifier = Modifier.fillMaxWidth().border(1.dp, borderColor, RoundedCornerShape(16.dp))
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Yeni Site / Bağlantı Ekle", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Yeni Site / Akış Ekle", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { showCategoryDialog = true }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                    Text("+ Yeni Kategori", fontSize = 11.sp)
+                                }
+                            }
                             OutlinedTextField(
                                 value = newTitle,
                                 onValueChange = { newTitle = it },
@@ -443,8 +494,9 @@ fun MediaHubApp(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Spor", "Haberler", "Sosyal").forEach { cat ->
+                            Text("Kategori Seçin:", color = textSecondary, fontSize = 11.sp)
+                            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(categories) { cat ->
                                     FilterChip(
                                         selected = newCategory == cat,
                                         onClick = { newCategory = cat },
@@ -479,20 +531,20 @@ fun MediaHubApp(
                                         title = title,
                                         category = newCategory,
                                         url = cleanUrl,
-                                        note = newNote.trim().ifBlank { "Özel eklenen kaynak" },
+                                        note = newNote.trim().ifBlank { "$newCategory kaynağı" },
                                         isFavorite = true
                                     )
                                     updateSources(listOf(item) + sources)
                                     newTitle = ""
                                     newUrl = ""
                                     newNote = ""
-                                    Toast.makeText(context, "Kaydedildi", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "$newCategory kategorisine eklendi", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Listeye ve Favorilere Ekle")
+                                Text("Seçili Kategoriye ve Favorilere Ekle")
                             }
                         }
                     }
@@ -509,6 +561,8 @@ fun MediaHubApp(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                SourceVisualBadge(item = item, sizeDp = 36)
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.title, color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Text("${item.category} • ${item.url}", color = textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -548,9 +602,9 @@ fun MediaHubApp(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Gemini ile Faydalı Site Bul", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Aradığınız konuyu yazın; önerilen siteleri tek dokunuşla akışa ekleyin.", color = textSecondary, fontSize = 12.sp)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Spor", "Haberler", "Sosyal").forEach { cat ->
+                            Text("Hedef kategoriyi seçin ve aradığınız konuyu yazın:", color = textSecondary, fontSize = 12.sp)
+                            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(categories) { cat ->
                                     FilterChip(
                                         selected = aiCategory == cat,
                                         onClick = { aiCategory = cat },
@@ -561,7 +615,7 @@ fun MediaHubApp(
                             OutlinedTextField(
                                 value = aiPrompt,
                                 onValueChange = { aiPrompt = it },
-                                placeholder = { Text("Örn: canlı basketbol istatistik veya ekonomi haberleri", color = textSecondary, fontSize = 12.sp) },
+                                placeholder = { Text("Örn: tarih arşivi veya canlı basketbol istatistik", color = textSecondary, fontSize = 12.sp) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -581,7 +635,7 @@ fun MediaHubApp(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Öneri Getir")
+                                Text("Öneri Getir ($aiCategory)")
                             }
                         }
                     }
@@ -597,15 +651,21 @@ fun MediaHubApp(
                             modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF0A84FF), RoundedCornerShape(14.dp))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(sug.title, color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    SourceVisualBadge(item = sug, sizeDp = 34)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(sug.title, color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("${sug.category} • ${sug.url}", color = Color(0xFF0A84FF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                                 Text(sug.note, color = textSecondary, fontSize = 11.sp)
-                                Text(sug.url, color = Color(0xFF0A84FF), fontSize = 11.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
                                             val saved = sug.copy(id = "ai_${System.currentTimeMillis()}", isFavorite = true)
                                             updateSources(listOf(saved) + sources)
-                                            Toast.makeText(context, "Akışa eklendi", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "${sug.category} akışına eklendi", Toast.LENGTH_SHORT).show()
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
@@ -624,6 +684,66 @@ fun MediaHubApp(
                 }
             }
         }
+    }
+
+    if (showCategoryDialog) {
+        var newCatName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCategoryDialog = false },
+            containerColor = cardColor,
+            title = { Text("Kategorileri Yönet", color = textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = newCatName,
+                            onValueChange = { newCatName = it },
+                            label = { Text("Yeni Kategori Adı") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            val trimmed = newCatName.trim()
+                            if (trimmed.isNotBlank() && trimmed != "Tümü" && categories.none { it.equals(trimmed, true) }) {
+                                updateCategories(categories + trimmed)
+                                newCatName = ""
+                                Toast.makeText(context, "$trimmed eklendi", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text("Ekle")
+                        }
+                    }
+                    Text("Mevcut Kategoriler:", color = textSecondary, fontSize = 12.sp)
+                    LazyColumn(modifier = Modifier.height(180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(categories) { cat ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(iconForCategory(cat, ""), null, tint = colorForCategory(cat, ""), modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(cat, color = textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                if (cat !in defaultCategories()) {
+                                    IconButton(
+                                        onClick = {
+                                            val fallback = categories.firstOrNull { it != cat } ?: "Haberler"
+                                            updateSources(sources.map { if (it.category == cat) it.copy(category = fallback) else it })
+                                            updateCategories(categories.filterNot { it == cat })
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, "Sil", tint = textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCategoryDialog = false }) { Text("Tamam") }
+            }
+        )
     }
 
     if (showSettings) {
@@ -701,6 +821,8 @@ fun MediaHubApp(
                     if (parsed.isEmpty()) {
                         Toast.makeText(context, "Geçerli JSON bulunamadı", Toast.LENGTH_SHORT).show()
                     } else {
+                        val importedCats = parsed.map { it.category }.distinct()
+                        updateCategories((categories + importedCats).distinct())
                         updateSources(mergeWithDefaults(parsed))
                         showBackupDialog = false
                         Toast.makeText(context, "${parsed.size} kaynak geri yüklendi", Toast.LENGTH_SHORT).show()
@@ -728,8 +850,8 @@ fun MediaHubApp(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Başlık") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Spor", "Haberler", "Sosyal").forEach { cat ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(categories) { cat ->
                             FilterChip(selected = editCategory == cat, onClick = { editCategory = cat }, label = { Text(cat, fontSize = 11.sp) })
                         }
                     }
@@ -768,6 +890,58 @@ fun MediaHubApp(
 }
 
 @Composable
+private fun SourceVisualBadge(item: MediaSourceItem, sizeDp: Int = 40) {
+    val accent = colorForCategory(item.category, item.url)
+    val icon = iconForCategory(item.category, item.url)
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.15f))
+            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = item.category,
+            tint = accent,
+            modifier = Modifier.size((sizeDp * 0.55f).dp)
+        )
+    }
+}
+
+private fun colorForCategory(category: String, url: String): Color {
+    val u = url.lowercase()
+    return when {
+        "youtube" in u -> Color(0xFFEF4444)
+        "instagram" in u -> Color(0xFFEC4899)
+        "twitter" in u || "x.com" in u -> Color(0xFF0284C7)
+        "telegram" in u -> Color(0xFF0EA5E9)
+        "reddit" in u -> Color(0xFFF97316)
+        category.equals("Spor", true) -> Color(0xFF16A34A)
+        category.equals("Haberler", true) -> Color(0xFF2563EB)
+        category.equals("Sosyal", true) -> Color(0xFF9333EA)
+        category.contains("Eğitim", true) || category.contains("Tarih", true) -> Color(0xFFD97706)
+        category.contains("Finans", true) || category.contains("Ekonomi", true) -> Color(0xFF0D9488)
+        else -> Color(0xFF6366F1)
+    }
+}
+
+private fun iconForCategory(category: String, url: String): ImageVector {
+    val u = url.lowercase()
+    return when {
+        "youtube" in u || "video" in u -> Icons.Default.PlayCircleFilled
+        "telegram" in u || "reddit" in u -> Icons.Default.Forum
+        category.equals("Spor", true) -> Icons.Default.SportsSoccer
+        category.equals("Haberler", true) -> Icons.Default.Newspaper
+        category.equals("Sosyal", true) -> Icons.Default.Groups
+        category.contains("Eğitim", true) || category.contains("Tarih", true) -> Icons.Default.School
+        category.contains("Finans", true) || category.contains("Ekonomi", true) -> Icons.Default.TrendingUp
+        else -> Icons.Default.Language
+    }
+}
+
+@Composable
 private fun MediaSourceCard(
     item: MediaSourceItem,
     cardColor: Color,
@@ -786,8 +960,10 @@ private fun MediaSourceCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().border(1.dp, borderColor, RoundedCornerShape(14.dp))
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SourceVisualBadge(item = item, sizeDp = 42)
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(item.title, color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -844,6 +1020,28 @@ private fun MediaSourceCard(
                 }
             }
         }
+    }
+}
+
+private fun defaultCategories(): List<String> = listOf("Spor", "Haberler", "Sosyal")
+
+private fun loadCategories(prefs: SharedPreferences): List<String> {
+    val raw = prefs.getString("media_categories_json", null) ?: return defaultCategories()
+    return try {
+        val arr = JSONArray(raw)
+        val list = List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() && it != "Tümü" }
+        if (list.isEmpty()) defaultCategories() else (defaultCategories() + list).distinct()
+    } catch (_: Exception) {
+        defaultCategories()
+    }
+}
+
+private fun saveCategories(prefs: SharedPreferences, cats: List<String>) {
+    try {
+        val arr = JSONArray()
+        cats.forEach { arr.put(it) }
+        prefs.edit().putString("media_categories_json", arr.toString()).apply()
+    } catch (_: Exception) {
     }
 }
 
