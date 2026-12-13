@@ -1,0 +1,19 @@
+name: Generate Release Keystore
+on:
+  workflow_dispatch:
+
+jobs:
+  keygen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Generate and Encode Keystore
+        run: |
+          keytool -genkeypair -v -keystore release.jks -alias mediahub -keyalg RSA -keysize 2048 -validity 10000 -storepass mediahub123 -keypass mediahub123 -dname "CN=MediaHub, OU=App, O=Ozzasci, L=Ankara, ST=Ankara, C=TR"
+          echo "=== KEYSTORE_BASE64 BASLANGIC ==="
+          base64 -w 0 release.jks
+          echo ""
+          echo "=== KEYSTORE_BASE64 BITIS ==="
