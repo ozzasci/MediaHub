@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,16 +32,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,7 +96,8 @@ data class MediaSourceItem(
     val url: String,
     val note: String,
     val androidPackage: String? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val openCount: Int = 0
 )
 
 class MainActivity : ComponentActivity() {
@@ -160,11 +165,14 @@ fun MediaHubApp(
 
     var selectedTab by remember { mutableIntStateOf(if (initialSharedUrl != null) 2 else 0) }
     var categoryFilter by remember { mutableStateOf("Tümü") }
+    var sortMode by remember { mutableStateOf("Varsayılan") }
     var searchQuery by remember { mutableStateOf("") }
 
     var sources by remember { mutableStateOf(loadMediaSources(prefs)) }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var showSettings by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var editingItem by remember { mutableStateOf<MediaSourceItem?>(null) }
 
     var aiPrompt by remember { mutableStateOf("") }
     var aiCategory by remember { mutableStateOf("Spor") }
@@ -179,6 +187,10 @@ fun MediaHubApp(
     fun updateSources(next: List<MediaSourceItem>) {
         sources = next
         saveMediaSources(prefs, next)
+    }
+
+    fun incrementOpenCount(id: String) {
+        updateSources(sources.map { if (it.id == id) it.copy(openCount = it.openCount + 1) else it })
     }
 
     fun openInCustomTabs(rawUrl: String) {
@@ -199,6 +211,7 @@ fun MediaHubApp(
     }
 
     fun openSmartMedia(item: MediaSourceItem, preferApp: Boolean = true) {
+        incrementOpenCount(item.id)
         val pkg = item.androidPackage
         if (preferApp && !pkg.isNullOrBlank()) {
             try {
@@ -222,11 +235,22 @@ fun MediaHubApp(
         }
     }
 
-    fun copyToClipboard(txt: String) {
+    fun copyToClipboard(txt: String, label: String = "Bağlantı kopyalandı") {
         try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("Medya Hub", txt))
-            Toast.makeText(context, "Bağlantı kopyalandı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun shareText(txt: String) {
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, txt)
+            }
+            context.startActivity(Intent.createChooser(send, "Medya Hub Yedeği Paylaş"))
         } catch (_: Exception) {
         }
     }
@@ -237,11 +261,14 @@ fun MediaHubApp(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Medya Hub v1.0", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Medya Hub v1.1", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text("Spor • Haberler • Sosyal Medya", color = textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showBackupDialog = true }) {
+                        Icon(Icons.Default.Backup, contentDescription = "Yedekle", tint = Color(0xFF16A34A))
+                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(Icons.Default.LightMode, contentDescription = "Tema", tint = Color(0xFFF59E0B))
                     }
@@ -312,14 +339,29 @@ fun MediaHubApp(
                         }
                     }
 
-                    val filtered = remember(sources, categoryFilter, searchQuery) {
-                        sources.filter { item ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Varsayılan", "En Sık Açılan", "A-Z").forEach { mode ->
+                            FilterChip(
+                                selected = sortMode == mode,
+                                onClick = { sortMode = mode },
+                                label = { Text(mode, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    val filtered = remember(sources, categoryFilter, searchQuery, sortMode) {
+                        val base = sources.filter { item ->
                             val catOk = categoryFilter == "Tümü" || item.category == categoryFilter
                             val qOk = searchQuery.isBlank() ||
                                 item.title.contains(searchQuery, true) ||
                                 item.note.contains(searchQuery, true) ||
                                 item.url.contains(searchQuery, true)
                             catOk && qOk
+                        }
+                        when (sortMode) {
+                            "En Sık Açılan" -> base.sortedByDescending { it.openCount }
+                            "A-Z" -> base.sortedBy { it.title.lowercase() }
+                            else -> base
                         }
                     }
 
@@ -333,12 +375,16 @@ fun MediaHubApp(
                                 textSecondary = textSecondary,
                                 appInstalled = isPackageInstalled(item.androidPackage),
                                 onOpenPrimary = { openSmartMedia(item, preferApp = true) },
-                                onOpenWeb = { openInCustomTabs(item.url) },
+                                onOpenWeb = {
+                                    incrementOpenCount(item.id)
+                                    openInCustomTabs(item.url)
+                                },
                                 onToggleFavorite = {
                                     updateSources(
                                         sources.map { if (it.id == item.id) it.copy(isFavorite = !it.isFavorite) else it }
                                     )
                                 },
+                                onEdit = { editingItem = item },
                                 onCopy = { copyToClipboard(item.url) }
                             )
                         }
@@ -350,7 +396,7 @@ fun MediaHubApp(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val socialItems = remember(sources) { sources.filter { it.category == "Sosyal" } }
-                    Text("Sosyal Medya & Video Platformları", color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Sosyal Medya & İletişim Platformları", color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text("Uygulama yüklüyse doğrudan açar; Web butonuyla tarayıcı oturumunda açabilirsiniz.", color = textSecondary, fontSize = 12.sp)
 
                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -363,12 +409,16 @@ fun MediaHubApp(
                                 textSecondary = textSecondary,
                                 appInstalled = isPackageInstalled(item.androidPackage),
                                 onOpenPrimary = { openSmartMedia(item, preferApp = true) },
-                                onOpenWeb = { openInCustomTabs(item.url) },
+                                onOpenWeb = {
+                                    incrementOpenCount(item.id)
+                                    openInCustomTabs(item.url)
+                                },
                                 onToggleFavorite = {
                                     updateSources(
                                         sources.map { if (it.id == item.id) it.copy(isFavorite = !it.isFavorite) else it }
                                     )
                                 },
+                                onEdit = { editingItem = item },
                                 onCopy = { copyToClipboard(item.url) }
                             )
                         }
@@ -412,7 +462,7 @@ fun MediaHubApp(
                             OutlinedTextField(
                                 value = newNote,
                                 onValueChange = { newNote = it },
-                                label = { Text("Kısa Not (steğe Bağlı)") },
+                                label = { Text("Kısa Not (İsteğe Bağlı)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -472,8 +522,11 @@ fun MediaHubApp(
                                 IconButton(
                                     onClick = {
                                         updateSources(
-                                            if (item.id.startsWith("custom_")) sources.filterNot { it.id == item.id }
-                                            else sources.map { if (it.id == item.id) it.copy(isFavorite = false) else it }
+                                            if (item.id.startsWith("custom_") || item.id.startsWith("ai_")) {
+                                                sources.filterNot { it.id == item.id }
+                                            } else {
+                                                sources.map { if (it.id == item.id) it.copy(isFavorite = false) else it }
+                                            }
                                         )
                                     }
                                 ) {
@@ -600,7 +653,115 @@ fun MediaHubApp(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSettings = false }) { Text("ptal", color = textSecondary) }
+                TextButton(onClick = { showSettings = false }) { Text("İptal", color = textSecondary) }
+            }
+        )
+    }
+
+    if (showBackupDialog) {
+        var importJsonText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBackupDialog = false },
+            containerColor = cardColor,
+            title = { Text("JSON Yedekle & Geri Yükle", color = textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tüm kayıtlı kaynaklarınızı ve favorilerinizi dışa aktarabilir veya yapıştırıp geri yükleyebilirsiniz.", color = textSecondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { copyToClipboard(serializeMediaSources(sources), "JSON yedeği kopyalandı") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Kopyala", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { shareText(serializeMediaSources(sources)) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Paylaş", fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = importJsonText,
+                        onValueChange = { importJsonText = it },
+                        label = { Text("Yedek JSON Yapıştır") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val parsed = parseMediaSourcesJson(importJsonText)
+                    if (parsed.isEmpty()) {
+                        Toast.makeText(context, "Geçerli JSON bulunamadı", Toast.LENGTH_SHORT).show()
+                    } else {
+                        updateSources(mergeWithDefaults(parsed))
+                        showBackupDialog = false
+                        Toast.makeText(context, "${parsed.size} kaynak geri yüklendi", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("İçe Aktar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupDialog = false }) { Text("Kapat", color = textSecondary) }
+            }
+        )
+    }
+
+    editingItem?.let { current ->
+        var editTitle by remember(current.id) { mutableStateOf(current.title) }
+        var editUrl by remember(current.id) { mutableStateOf(current.url) }
+        var editNote by remember(current.id) { mutableStateOf(current.note) }
+        var editCategory by remember(current.id) { mutableStateOf(current.category) }
+
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            containerColor = cardColor,
+            title = { Text("Kaynağı Düzenle", color = textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Başlık") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Spor", "Haberler", "Sosyal").forEach { cat ->
+                            FilterChip(selected = editCategory == cat, onClick = { editCategory = cat }, label = { Text(cat, fontSize = 11.sp) })
+                        }
+                    }
+                    OutlinedTextField(value = editUrl, onValueChange = { editUrl = it }, label = { Text("URL") }, singleLine = true)
+                    OutlinedTextField(value = editNote, onValueChange = { editNote = it }, label = { Text("Not") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val cleanUrl = normalizeUrl(editUrl)
+                    if (cleanUrl.length >= 8 && editTitle.isNotBlank()) {
+                        updateSources(
+                            sources.map {
+                                if (it.id == current.id) {
+                                    it.copy(
+                                        title = editTitle.trim(),
+                                        category = editCategory,
+                                        url = cleanUrl,
+                                        note = editNote.trim()
+                                    )
+                                } else it
+                            }
+                        )
+                        editingItem = null
+                        Toast.makeText(context, "Güncellendi", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingItem = null }) { Text("İptal", color = textSecondary) }
             }
         )
     }
@@ -617,6 +778,7 @@ private fun MediaSourceCard(
     onOpenPrimary: () -> Unit,
     onOpenWeb: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onEdit: () -> Unit,
     onCopy: () -> Unit
 ) {
     Surface(
@@ -627,7 +789,13 @@ private fun MediaSourceCard(
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.title, color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(item.title, color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        if (item.openCount > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Text("• ${item.openCount}x", color = Color(0xFF0A84FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Text(
                         "${item.category} • ${item.note}",
                         color = textSecondary,
@@ -636,10 +804,13 @@ private fun MediaSourceCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onCopy, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.ContentCopy, "Kopyala", tint = textSecondary, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.Edit, "Düzenle", tint = textSecondary, modifier = Modifier.size(16.dp))
                 }
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onCopy, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.ContentCopy, "Kopyala", tint = textSecondary, modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(30.dp)) {
                     Icon(
                         imageVector = if (item.isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = "Favori",
@@ -681,54 +852,79 @@ private fun defaultMediaSources(): List<MediaSourceItem> = listOf(
     MediaSourceItem("sp_2", "SofaScore", "Spor", "https://www.sofascore.com", "Detaylı maç istatistikleri ve fikstür"),
     MediaSourceItem("sp_3", "TRT Spor", "Spor", "https://www.trtspor.com.tr", "Spor haberleri ve canlı yayınlar"),
     MediaSourceItem("sp_4", "NTV Spor", "Spor", "https://www.ntvspor.net", "Gündem spor haberleri ve transfer"),
+    MediaSourceItem("sp_5", "A Spor", "Spor", "https://www.aspor.com.tr", "Canlı yayın ve son dakika spor gelişmeleri"),
+    MediaSourceItem("sp_6", "beIN SPORTS TR", "Spor", "https://beinsports.com.tr", "Süper Lig özetleri ve maç merkezi"),
+    MediaSourceItem("sp_7", "Fanatik", "Spor", "https://www.fanatik.com.tr", "Transfer gündemi ve spor yorumları"),
+    MediaSourceItem("sp_8", "Fotomaç", "Spor", "https://www.fotomac.com.tr", "Kulüp haberleri ve canlı skor"),
     MediaSourceItem("nw_1", "NTV Haber", "Haberler", "https://www.ntv.com.tr", "Gündem, ekonomi ve dünya haberleri"),
     MediaSourceItem("nw_2", "BBC Türkçe", "Haberler", "https://www.bbc.com/turkce", "Uluslararası haber ve analizler"),
     MediaSourceItem("nw_3", "Reuters", "Haberler", "https://www.reuters.com", "Küresel son dakika haber ajansı"),
+    MediaSourceItem("nw_4", "Anadolu Ajansı", "Haberler", "https://www.aa.com.tr/tr", "Resmi haber akışı ve son dakika"),
+    MediaSourceItem("nw_5", "TRT Haber", "Haberler", "https://www.trthaber.com", "Türkiye ve dünyadan güncel haberler"),
+    MediaSourceItem("nw_6", "Habertürk", "Haberler", "https://www.haberturk.com", "Ekonomi, siyaset ve manşetler"),
     MediaSourceItem("so_1", "YouTube", "Sosyal", "https://m.youtube.com", "Video akışı ve kanallar", "com.google.android.youtube"),
     MediaSourceItem("so_2", "X (Twitter)", "Sosyal", "https://x.com", "Canlı gündem ve paylaşımlar", "com.twitter.android"),
     MediaSourceItem("so_3", "Instagram", "Sosyal", "https://www.instagram.com", "Fotoğraf, reels ve hikaye akışı", "com.instagram.android"),
     MediaSourceItem("so_4", "Reddit", "Sosyal", "https://www.reddit.com", "Konu bazlı topluluk tartışmaları", "com.reddit.frontpage"),
-    MediaSourceItem("so_5", "LinkedIn", "Sosyal", "https://www.linkedin.com", "Profesyonel ağ ve sektör paylaşımları", "com.linkedin.android")
+    MediaSourceItem("so_5", "LinkedIn", "Sosyal", "https://www.linkedin.com", "Profesyonel ağ ve sektör paylaşımları", "com.linkedin.android"),
+    MediaSourceItem("so_6", "Telegram Web", "Sosyal", "https://web.telegram.org", "Mesajlaşma ve kanallar", "org.telegram.messenger")
 )
 
-private fun loadMediaSources(prefs: SharedPreferences): List<MediaSourceItem> {
-    val raw = prefs.getString("media_sources_json", null) ?: return defaultMediaSources()
+private fun mergeWithDefaults(existing: List<MediaSourceItem>): List<MediaSourceItem> {
+    val existingIds = existing.map { it.id }.toSet()
+    val missingDefaults = defaultMediaSources().filterNot { it.id in existingIds }
+    return existing + missingDefaults
+}
+
+private fun parseMediaSourcesJson(raw: String): List<MediaSourceItem> {
     return try {
-        val arr = JSONArray(raw)
-        if (arr.length() == 0) defaultMediaSources() else List(arr.length()) { i ->
+        val arr = JSONArray(raw.trim())
+        List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
             MediaSourceItem(
                 id = o.optString("id", "item_$i"),
                 title = o.optString("title", "Kaynak"),
                 category = o.optString("category", "Haberler"),
-                url = o.optString("url", "https://example.com"),
+                url = normalizeUrl(o.optString("url", "https://example.com")),
                 note = o.optString("note", ""),
                 androidPackage = o.optString("pkg", "").ifBlank { null },
-                isFavorite = o.optBoolean("fav", false)
+                isFavorite = o.optBoolean("fav", false),
+                openCount = o.optInt("cnt", 0)
             )
         }
     } catch (_: Exception) {
-        defaultMediaSources()
+        emptyList()
     }
+}
+
+private fun serializeMediaSources(items: List<MediaSourceItem>): String {
+    val arr = JSONArray()
+    items.forEach {
+        arr.put(
+            JSONObject().apply {
+                put("id", it.id)
+                put("title", it.title)
+                put("category", it.category)
+                put("url", it.url)
+                put("note", it.note)
+                put("pkg", it.androidPackage ?: "")
+                put("fav", it.isFavorite)
+                put("cnt", it.openCount)
+            }
+        )
+    }
+    return arr.toString(2)
+}
+
+private fun loadMediaSources(prefs: SharedPreferences): List<MediaSourceItem> {
+    val raw = prefs.getString("media_sources_json", null) ?: return defaultMediaSources()
+    val parsed = parseMediaSourcesJson(raw)
+    return if (parsed.isEmpty()) defaultMediaSources() else mergeWithDefaults(parsed)
 }
 
 private fun saveMediaSources(prefs: SharedPreferences, items: List<MediaSourceItem>) {
     try {
-        val arr = JSONArray()
-        items.forEach { it ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", it.id)
-                    put("title", it.title)
-                    put("category", it.category)
-                    put("url", it.url)
-                    put("note", it.note)
-                    put("pkg", it.androidPackage ?: "")
-                    put("fav", it.isFavorite)
-                }
-            )
-        }
-        prefs.edit().putString("media_sources_json", arr.toString()).apply()
+        prefs.edit().putString("media_sources_json", serializeMediaSources(items)).apply()
     } catch (_: Exception) {
     }
 }
