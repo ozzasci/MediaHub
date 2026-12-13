@@ -113,7 +113,7 @@ import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val CURRENT_APP_VERSION = "1.4"
+private const val CURRENT_APP_VERSION = "1.5"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 
 data class MediaSourceItem(
@@ -213,6 +213,7 @@ fun MediaHubApp(
     var categoryFilter by remember { mutableStateOf("Tümü") }
     var rssCategoryFilter by remember { mutableStateOf("Tümü") }
     var rssSourceFilter by remember { mutableStateOf("Tümü") }
+    var rssSearchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf("Varsayılan") }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -554,6 +555,16 @@ fun MediaHubApp(
                         }
                     }
 
+                    OutlinedTextField(
+                        value = rssSearchQuery,
+                        onValueChange = { rssSearchQuery = it },
+                        placeholder = { Text("Manşet başlıklarında ara...", color = textSecondary, fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, null, tint = textSecondary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
                     if (isLoadingRss) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -601,11 +612,14 @@ fun MediaHubApp(
                         }
                     }
 
-                    val visibleHeadlines = remember(headlines, rssCategoryFilter, rssSourceFilter) {
+                    val visibleHeadlines = remember(headlines, rssCategoryFilter, rssSourceFilter, rssSearchQuery) {
                         headlines.filter { h ->
                             val catOk = rssCategoryFilter == "Tümü" || h.category == rssCategoryFilter
                             val srcOk = rssSourceFilter == "Tümü" || h.sourceTitle == rssSourceFilter
-                            catOk && srcOk
+                            val qOk = rssSearchQuery.isBlank() ||
+                                h.title.contains(rssSearchQuery, true) ||
+                                h.sourceTitle.contains(rssSearchQuery, true)
+                            catOk && srcOk && qOk
                         }
                     }
 
@@ -616,8 +630,8 @@ fun MediaHubApp(
                             modifier = Modifier.fillMaxWidth().border(1.dp, borderColor, RoundedCornerShape(14.dp))
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Henüz manşet yüklenmedi", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text("İnternet bağlantınızı kontrol edip Yenile butonuna basabilir veya kaynaklara RSS adresi ekleyebilirsiniz.", color = textSecondary, fontSize = 12.sp)
+                                Text("Eşleşen manşet bulunamadı", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text("Filtreyi temizleyebilir veya Yenile butonuna basarak güncel başlıkları çekebilirsiniz.", color = textSecondary, fontSize = 12.sp)
                             }
                         }
                     } else {
@@ -1400,7 +1414,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.4)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.5)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
