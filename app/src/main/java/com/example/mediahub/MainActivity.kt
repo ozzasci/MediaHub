@@ -113,7 +113,7 @@ import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val CURRENT_APP_VERSION = "1.5"
+private const val CURRENT_APP_VERSION = "1.6"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 
 data class MediaSourceItem(
@@ -577,10 +577,11 @@ fun MediaHubApp(
                     ) {
                         item {
                             FilterChip(
-                                selected = rssCategoryFilter == "Tümü" && rssSourceFilter == "Tümü",
+                                selected = rssCategoryFilter == "Tümü" && rssSourceFilter == "Tümü" && rssSearchQuery.isBlank(),
                                 onClick = {
                                     rssCategoryFilter = "Tümü"
                                     rssSourceFilter = "Tümü"
+                                    rssSearchQuery = ""
                                 },
                                 label = { Text("Tümü (${headlines.size})", fontSize = 11.sp) }
                             )
@@ -1414,7 +1415,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.5)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.6)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
