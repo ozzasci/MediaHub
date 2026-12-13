@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,6 +102,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+private const val CURRENT_APP_VERSION = "1.3"
+private const val GITHUB_REPO = "ozzasci/MediaHub"
+
 data class MediaSourceItem(
     val id: String,
     val title: String,
@@ -110,6 +114,13 @@ data class MediaSourceItem(
     val androidPackage: String? = null,
     val isFavorite: Boolean = false,
     val openCount: Int = 0
+)
+
+data class AppReleaseInfo(
+    val latestVersion: String,
+    val releaseTitle: String,
+    val downloadUrl: String,
+    val hasUpdate: Boolean
 )
 
 class MainActivity : ComponentActivity() {
@@ -186,6 +197,9 @@ fun MediaHubApp(
     var showSettings by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showCategoryDialog by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var releaseInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var editingItem by remember { mutableStateOf<MediaSourceItem?>(null) }
 
     var aiPrompt by remember { mutableStateOf("") }
@@ -217,6 +231,15 @@ fun MediaHubApp(
         updateSources(sources.map { if (it.id == id) it.copy(openCount = it.openCount + 1) else it })
     }
 
+    fun openExternalUrl(rawUrl: String) {
+        try {
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeUrl(rawUrl)))
+            context.startActivity(browserIntent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "İndirme bağlantısı açılamadı", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun openInCustomTabs(rawUrl: String) {
         try {
             val normalized = normalizeUrl(rawUrl)
@@ -225,12 +248,7 @@ fun MediaHubApp(
                 .build()
             customTabsIntent.launchUrl(context, Uri.parse(normalized))
         } catch (_: Exception) {
-            try {
-                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeUrl(rawUrl)))
-                context.startActivity(browserIntent)
-            } catch (_: Exception) {
-                Toast.makeText(context, "Bağlantı açılamadı", Toast.LENGTH_SHORT).show()
-            }
+            openExternalUrl(rawUrl)
         }
     }
 
@@ -279,17 +297,29 @@ fun MediaHubApp(
         }
     }
 
+    fun triggerUpdateCheck() {
+        showUpdateDialog = true
+        isCheckingUpdate = true
+        coroutineScope.launch {
+            releaseInfo = checkLatestGithubRelease(GITHUB_REPO, CURRENT_APP_VERSION)
+            isCheckingUpdate = false
+        }
+    }
+
     Scaffold(
         containerColor = bgColor,
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Medya Hub v1.2", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Medya Hub v$CURRENT_APP_VERSION", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text("${categories.size} Kategori • ${sources.size} Kaynak", color = textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
+                    IconButton(onClick = { triggerUpdateCheck() }) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = "Güncelleme", tint = Color(0xFF0EA5E9))
+                    }
                     IconButton(onClick = { showCategoryDialog = true }) {
                         Icon(Icons.Default.Category, contentDescription = "Kategoriler", tint = Color(0xFF8B5CF6))
                     }
@@ -686,6 +716,47 @@ fun MediaHubApp(
         }
     }
 
+    if (showUpdateDialog) {
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            containerColor = cardColor,
+            title = { Text("Uygulama Güncelleme Kontrolü", color = textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mevcut Sürüm: v$CURRENT_APP_VERSION", color = textSecondary, fontSize = 12.sp)
+                    if (isCheckingUpdate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("GitHub Releases kontrol ediliyor...", color = textSecondary, fontSize = 12.sp)
+                    } else {
+                        val info = releaseInfo
+                        if (info == null) {
+                            Text("Sürüm bilgisi alınamadı. İnternet bağlantınızı veya GitHub Releases sayfasını kontrol edin.", color = textSecondary, fontSize = 12.sp)
+                        } else if (info.hasUpdate) {
+                            Text("Yeni Sürüm Bulundu: ${info.releaseTitle} (v${info.latestVersion})", color = Color(0xFF16A34A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("İndirilen .apk dosyasını açtığınızda kayıtlı verileriniz silinmeden doğrudan güncellenir.", color = textSecondary, fontSize = 12.sp)
+                        } else {
+                            Text("Uygulamanız güncel (v${info.latestVersion}).", color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val info = releaseInfo
+                if (!isCheckingUpdate && info != null) {
+                    Button(onClick = {
+                        showUpdateDialog = false
+                        openExternalUrl(info.downloadUrl)
+                    }) {
+                        Text(if (info.hasUpdate) "APK Güncellemesini İndir" else "Releases Sayfasını Aç")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateDialog = false }) { Text("Kapat", color = textSecondary) }
+            }
+        )
+    }
+
     if (showCategoryDialog) {
         var newCatName by remember { mutableStateOf("") }
         AlertDialog(
@@ -1021,6 +1092,68 @@ private fun MediaSourceCard(
             }
         }
     }
+}
+
+private suspend fun checkLatestGithubRelease(
+    repo: String,
+    currentVersion: String
+): AppReleaseInfo? = withContext(Dispatchers.IO) {
+    try {
+        val url = URL("https://api.github.com/repos/$repo/releases/latest")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "MediaHub-Android")
+            connectTimeout = 8000
+            readTimeout = 8000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            return@withContext AppReleaseInfo(
+                latestVersion = currentVersion,
+                releaseTitle = "Medya Hub v$currentVersion",
+                downloadUrl = "https://github.com/$repo/releases",
+                hasUpdate = false
+            )
+        }
+        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val tag = json.optString("tag_name", "v$currentVersion").removePrefix("v").trim()
+        val title = json.optString("name", "Medya Hub v$tag")
+        val htmlUrl = json.optString("html_url", "https://github.com/$repo/releases")
+        val assets = json.optJSONArray("assets")
+        var apkUrl = htmlUrl
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                val browserUrl = asset.optString("browser_download_url", "")
+                if (browserUrl.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = browserUrl
+                    break
+                }
+            }
+        }
+        AppReleaseInfo(
+            latestVersion = tag,
+            releaseTitle = title,
+            downloadUrl = apkUrl,
+            hasUpdate = isNewerVersion(tag, currentVersion)
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun isNewerVersion(latest: String, current: String): Boolean {
+    val lParts = latest.split(".").map { it.toIntOrNull() ?: 0 }
+    val cParts = current.split(".").map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(lParts.size, cParts.size)
+    for (i in 0 until maxLen) {
+        val l = lParts.getOrElse(i) { 0 }
+        val c = cParts.getOrElse(i) { 0 }
+        if (l > c) return true
+        if (l < c) return false
+    }
+    return false
 }
 
 private fun defaultCategories(): List<String> = listOf("Spor", "Haberler", "Sosyal")
