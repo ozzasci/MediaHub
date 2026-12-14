@@ -1,9 +1,12 @@
 package com.example.mediahub
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.TimePickerDialog
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -126,6 +130,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -138,9 +143,11 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.0"
+private const val CURRENT_APP_VERSION = "2.1"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 
@@ -247,10 +254,21 @@ data class RssHeadlineItem(
 data class LiveBroadcastItem(
     val id: String,
     val title: String,
-    val type: String, // "TV" veya "Radyo"
+    val type: String,
     val category: String,
     val streamUrl: String,
     val note: String
+)
+
+data class ScheduledNotificationRule(
+    val id: String,
+    val label: String,
+    val hour: Int,
+    val minute: Int,
+    val daysOfWeek: List<Int>,
+    val categoryFilter: String,
+    val customMessage: String,
+    val enabled: Boolean = true
 )
 
 data class AppReleaseInfo(
@@ -260,28 +278,131 @@ data class AppReleaseInfo(
     val hasUpdate: Boolean
 )
 
-class BreakingNewsWorker(
-    appContext: Context,
-    workerParams: WorkerParameters
-) : CoroutineWorker(appContext, workerParams) {
-    override suspend fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("breaking_notifications_enabled", true)) {
-            return Result.success()
+class ScheduledNotificationReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val prefs = context.getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
+        val rules = loadScheduledNotificationRules(prefs)
+
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            rescheduleAllNotificationRules(context, rules)
+            return
         }
-        val sources = loadMediaSources(prefs)
-        val headlines = fetchAllRssHeadlines(sources)
-        val latest = headlines.firstOrNull() ?: return Result.success()
-        val lastNotifiedLink = prefs.getString("last_notified_headline_link", "") ?: ""
-        if (latest.link != lastNotifiedLink) {
-            prefs.edit().putString("last_notified_headline_link", latest.link).apply()
-            sendBreakingNewsNotification(applicationContext, latest)
+
+        val ruleId = intent.getStringExtra("rule_id") ?: return
+        val rule = rules.firstOrNull { it.id == ruleId } ?: return
+        if (!rule.enabled) return
+
+        // Bir sonraki gün için alarmı yeniden kur
+        scheduleSingleNotificationRule(context, rule)
+
+        // Gün filtresi kontrolü
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        if (rule.daysOfWeek.isNotEmpty() && today !in rule.daysOfWeek) {
+            return
         }
-        return Result.success()
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (rule.customMessage.isNotBlank()) {
+                    sendCustomScheduledNotification(
+                        context = context,
+                        title = rule.label,
+                        body = rule.customMessage,
+                        targetUrl = null,
+                        notifId = rule.id.hashCode()
+                    )
+                } else {
+                    val sources = loadMediaSources(prefs)
+                    val filteredSources = if (rule.categoryFilter == "Tümü") {
+                        sources
+                    } else {
+                        sources.filter { it.category.equals(rule.categoryFilter, true) }
+                    }
+                    val headlines = fetchAllRssHeadlines(filteredSources)
+                    val topHeadline = headlines.firstOrNull()
+                    if (topHeadline != null) {
+                        sendCustomScheduledNotification(
+                            context = context,
+                            title = "${rule.label} • ${topHeadline.sourceTitle}",
+                            body = topHeadline.title,
+                            targetUrl = topHeadline.link,
+                            notifId = rule.id.hashCode()
+                        )
+                    } else {
+                        sendCustomScheduledNotification(
+                            context = context,
+                            title = rule.label,
+                            body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
+                            targetUrl = null,
+                            notifId = rule.id.hashCode()
+                        )
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 
-private fun sendBreakingNewsNotification(context: Context, headline: RssHeadlineItem) {
+private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNotificationRule) {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val intent = Intent(context, ScheduledNotificationReceiver::class.java).apply {
+        putExtra("rule_id", rule.id)
+    }
+    val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        rule.id.hashCode(),
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    if (!rule.enabled) {
+        alarmManager.cancel(pendingIntent)
+        return
+    }
+
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, rule.hour)
+        set(Calendar.MINUTE, rule.minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        if (!after(now)) {
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+    }
+
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                target.timeInMillis,
+                pendingIntent
+            )
+        } else {
+            alarmManager.set(
+                AlarmManager.RTC_WAKEUP,
+                target.timeInMillis,
+                pendingIntent
+            )
+        }
+    } catch (_: Exception) {
+    }
+}
+
+private fun rescheduleAllNotificationRules(context: Context, rules: List<ScheduledNotificationRule>) {
+    rules.forEach { scheduleSingleNotificationRule(context, it) }
+}
+
+private fun sendCustomScheduledNotification(
+    context: Context,
+    title: String,
+    body: String,
+    targetUrl: String?,
+    notifId: Int
+) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (!granted) return
@@ -290,35 +411,69 @@ private fun sendBreakingNewsNotification(context: Context, headline: RssHeadline
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val channel = NotificationChannel(
             BREAKING_CHANNEL_ID,
-            "Son Dakika Manşetleri",
+            "Medya Hub Bildirimleri",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "RSS kaynaklarından gelen son dakika haber bildirimleri"
+            description = "Programlı ve son dakika haber bildirimleri"
         }
         nm.createNotificationChannel(channel)
     }
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(headline.link)).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    val clickIntent = if (!targetUrl.isNullOrBlank()) {
+        Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    } else {
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
     }
+
     val pendingIntent = PendingIntent.getActivity(
         context,
-        headline.link.hashCode(),
-        openIntent,
+        notifId,
+        clickIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
     val notification = NotificationCompat.Builder(context, BREAKING_CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_dialog_info)
-        .setContentTitle("Son Dakika • ${headline.sourceTitle}")
-        .setContentText(headline.title)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(headline.title))
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setContentIntent(pendingIntent)
         .setAutoCancel(true)
         .build()
 
-    nm.notify(headline.link.hashCode(), notification)
+    nm.notify(notifId, notification)
+}
+
+class BreakingNewsWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+    override suspend fun doWork(): Result {
+        val prefs = applicationContext.getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("breaking_notifications_enabled", false)) {
+            return Result.success()
+        }
+        val sources = loadMediaSources(prefs)
+        val headlines = fetchAllRssHeadlines(sources)
+        val latest = headlines.firstOrNull() ?: return Result.success()
+        val lastNotifiedLink = prefs.getString("last_notified_headline_link", "") ?: ""
+        if (latest.link != lastNotifiedLink) {
+            prefs.edit().putString("last_notified_headline_link", latest.link).apply()
+            sendCustomScheduledNotification(
+                context = applicationContext,
+                title = "Son Dakika • ${latest.sourceTitle}",
+                body = latest.title,
+                targetUrl = latest.link,
+                notifId = latest.link.hashCode()
+            )
+        }
+        return Result.success()
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -331,10 +486,11 @@ class MainActivity : ComponentActivity() {
             null
         }
 
+        val prefs = getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
+        rescheduleAllNotificationRules(this, loadScheduledNotificationRules(prefs))
         scheduleBreakingNewsWorker(this)
 
         setContent {
-            val prefs = remember { getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE) }
             var themeStyle by remember { mutableStateOf(AppThemeStyle.fromId(prefs.getString("app_theme_style", null))) }
 
             val scheme = if (themeStyle.isDark) {
@@ -391,7 +547,7 @@ fun MediaHubApp(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            Toast.makeText(context, "Son dakika bildirim izni verildi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Bildirim izni onaylandı", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -410,11 +566,13 @@ fun MediaHubApp(
     var liveTypeFilter by remember { mutableStateOf("Tümü") }
     var headlines by remember { mutableStateOf<List<RssHeadlineItem>>(emptyList()) }
     var readingList by remember { mutableStateOf(loadReadingList(prefs)) }
+    var scheduledRules by remember { mutableStateOf(loadScheduledNotificationRules(prefs)) }
     var isLoadingRss by remember { mutableStateOf(false) }
 
-    var notificationsEnabled by remember { mutableStateOf(prefs.getBoolean("breaking_notifications_enabled", true)) }
+    var autoBreakingEnabled by remember { mutableStateOf(prefs.getBoolean("breaking_notifications_enabled", false)) }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var showSettings by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showCategoryDialog by remember { mutableStateOf(false) }
@@ -469,6 +627,12 @@ fun MediaHubApp(
     fun updateReadingList(next: List<RssHeadlineItem>) {
         readingList = next
         saveReadingList(prefs, next)
+    }
+
+    fun updateScheduledRules(next: List<ScheduledNotificationRule>) {
+        scheduledRules = next
+        saveScheduledNotificationRules(prefs, next)
+        rescheduleAllNotificationRules(context, next)
     }
 
     fun updateCategories(next: List<String>) {
@@ -600,6 +764,7 @@ fun MediaHubApp(
     }
 
     val updateAvailable = releaseInfo?.hasUpdate == true
+    val activeAlarmsCount = scheduledRules.count { it.enabled }
 
     Scaffold(
         containerColor = themeStyle.bg,
@@ -608,10 +773,22 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${headlines.size} Manşet • ${themeStyle.label}", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        Text("${headlines.size} Manşet • $activeAlarmsCount Zamanlı Bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        showScheduleDialog = true
+                    }) {
+                        Icon(
+                            Icons.Default.AccessTime,
+                            contentDescription = "Bildirim Programla",
+                            tint = if (activeAlarmsCount > 0) Color(0xFFF59E0B) else themeStyle.textSecondary
+                        )
+                    }
                     IconButton(onClick = { triggerUpdateCheck() }) {
                         Icon(
                             Icons.Default.SystemUpdate,
@@ -687,7 +864,7 @@ fun MediaHubApp(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Spor, haber, teknoloji, sosyal veya site ara...", color = themeStyle.textSecondary, fontSize = 13.sp) },
+                        placeholder = { Text("Spor, haber, AUZEF, teknoloji veya site ara...", color = themeStyle.textSecondary, fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = themeStyle.textSecondary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -776,21 +953,10 @@ fun MediaHubApp(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Canlı RSS Haber & Spor Manşetleri", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("${headlines.size} canlı başlık • Son dakika bildirimleri ${if (notificationsEnabled) "açık" else "kapalı"}", color = themeStyle.textSecondary, fontSize = 11.sp)
+                            Text("${headlines.size} canlı başlık • $activeAlarmsCount saatlik alarm kurulu", color = themeStyle.textSecondary, fontSize = 11.sp)
                         }
-                        IconButton(onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                            val first = headlines.firstOrNull()
-                            if (first != null) {
-                                sendBreakingNewsNotification(context, first)
-                                Toast.makeText(context, "Son dakika bildirimi gönderildi", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Önce Yenile ile manşetleri çekin", Toast.LENGTH_SHORT).show()
-                            }
-                        }) {
-                            Icon(Icons.Default.NotificationsActive, "Bildirim Testi", tint = Color(0xFFF59E0B))
+                        IconButton(onClick = { showScheduleDialog = true }) {
+                            Icon(Icons.Default.AccessTime, "Saat Programla", tint = Color(0xFFF59E0B))
                         }
                         Button(
                             onClick = { refreshHeadlines(sources) },
@@ -1334,6 +1500,195 @@ fun MediaHubApp(
         }
     }
 
+    if (showScheduleDialog) {
+        var newRuleLabel by remember { mutableStateOf("Gündem Özeti") }
+        var selectedHour by remember { mutableIntStateOf(9) }
+        var selectedMinute by remember { mutableIntStateOf(0) }
+        var selectedDays by remember { mutableStateOf<List<Int>>(emptyList()) }
+        var selectedCat by remember { mutableStateOf("Tümü") }
+        var customMsg by remember { mutableStateOf("") }
+
+        val dayOptions = listOf(
+            Calendar.MONDAY to "Pzt",
+            Calendar.TUESDAY to "Sal",
+            Calendar.WEDNESDAY to "Çar",
+            Calendar.THURSDAY to "Per",
+            Calendar.FRIDAY to "Cum",
+            Calendar.SATURDAY to "Cmt",
+            Calendar.SUNDAY to "Paz"
+        )
+
+        AlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            containerColor = themeStyle.card,
+            title = { Text("Bildirim Programla (Saat & Gün)", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newRuleLabel,
+                        onValueChange = { newRuleLabel = it },
+                        label = { Text("Bildirim Başlığı (Örn: Sabah Gündemi)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, h, m ->
+                                        selectedHour = h
+                                        selectedMinute = m
+                                    },
+                                    selectedHour,
+                                    selectedMinute,
+                                    true
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                String.format(Locale.getDefault(), "Saat: %02d:%02d", selectedHour, selectedMinute),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text("Günler (Seçilmezse Her Gün gönderir):", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(dayOptions) { (dayVal, dayName) ->
+                            val isSel = dayVal in selectedDays
+                            FilterChip(
+                                selected = isSel,
+                                onClick = {
+                                    selectedDays = if (isSel) selectedDays - dayVal else selectedDays + dayVal
+                                },
+                                label = { Text(dayName, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Bildirim İçeriği (Kategori veya Özel Not):", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedCat == "Tümü",
+                                onClick = { selectedCat = "Tümü" },
+                                label = { Text("Tüm Manşetler", fontSize = 10.sp) }
+                            )
+                        }
+                        items(categories) { cat ->
+                            FilterChip(
+                                selected = selectedCat == cat,
+                                onClick = { selectedCat = cat },
+                                label = { Text(cat, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = customMsg,
+                        onValueChange = { customMsg = it },
+                        label = { Text("Özel Hatırlatma Metni (Boşsa Manşet Çeker)") },
+                        placeholder = { Text("Örn: AUZEF ders tekrar saati!", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            val rule = ScheduledNotificationRule(
+                                id = "rule_${System.currentTimeMillis()}",
+                                label = newRuleLabel.trim().ifBlank { "Medya Hub Bildirimi" },
+                                hour = selectedHour,
+                                minute = selectedMinute,
+                                daysOfWeek = selectedDays,
+                                categoryFilter = selectedCat,
+                                customMessage = customMsg.trim(),
+                                enabled = true
+                            )
+                            updateScheduledRules(listOf(rule) + scheduledRules)
+                            customMsg = ""
+                            Toast.makeText(
+                                context,
+                                String.format(Locale.getDefault(), "%02d:%02d için programlandı", selectedHour, selectedMinute),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bildirimi Programla")
+                    }
+
+                    if (scheduledRules.isNotEmpty()) {
+                        Text("Programlı Bildirimler (${scheduledRules.size}):", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        scheduledRules.forEach { r ->
+                            Surface(
+                                color = themeStyle.altCard,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            String.format(Locale.getDefault(), "%02d:%02d • %s", r.hour, r.minute, r.label),
+                                            color = themeStyle.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "${formatDaysLabel(r.daysOfWeek)} • ${if (r.customMessage.isNotBlank()) r.customMessage else r.categoryFilter}",
+                                            color = themeStyle.textSecondary,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Switch(
+                                        checked = r.enabled,
+                                        onCheckedChange = { checked ->
+                                            updateScheduledRules(
+                                                scheduledRules.map { if (it.id == r.id) it.copy(enabled = checked) else it }
+                                            )
+                                        }
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val disabled = r.copy(enabled = false)
+                                            scheduleSingleNotificationRule(context, disabled)
+                                            updateScheduledRules(scheduledRules.filterNot { it.id == r.id })
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, "Sil", tint = themeStyle.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showScheduleDialog = false }) { Text("Tamam") }
+            }
+        )
+    }
+
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
@@ -1590,15 +1945,26 @@ fun MediaHubApp(
             title = { Text("Ayarlar & Bildirimler", color = themeStyle.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showSettings = false
+                            showScheduleDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Saat / Gün Bazlı Bildirimleri Yönet ($activeAlarmsCount)")
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
-                            Text("Son Dakika Bildirimleri", color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Arka planda yeni RSS manşetlerini bildirir", color = themeStyle.textSecondary, fontSize = 11.sp)
+                            Text("Otomatik Son Dakika Tarama", color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("30 dakikada bir yeni manşet kontrolü yapar", color = themeStyle.textSecondary, fontSize = 11.sp)
                         }
                         Switch(
-                            checked = notificationsEnabled,
+                            checked = autoBreakingEnabled,
                             onCheckedChange = { enabled ->
-                                notificationsEnabled = enabled
+                                autoBreakingEnabled = enabled
                                 prefs.edit().putBoolean("breaking_notifications_enabled", enabled).apply()
                                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1747,6 +2113,72 @@ fun MediaHubApp(
     }
 }
 
+private fun formatDaysLabel(days: List<Int>): String {
+    if (days.isEmpty() || days.size == 7) return "Her Gün"
+    val map = mapOf(
+        Calendar.MONDAY to "Pzt",
+        Calendar.TUESDAY to "Sal",
+        Calendar.WEDNESDAY to "Çar",
+        Calendar.THURSDAY to "Per",
+        Calendar.FRIDAY to "Cum",
+        Calendar.SATURDAY to "Cmt",
+        Calendar.SUNDAY to "Paz"
+    )
+    return days.mapNotNull { map[it] }.joinToString(", ")
+}
+
+private fun loadScheduledNotificationRules(prefs: SharedPreferences): List<ScheduledNotificationRule> {
+    val raw = prefs.getString("scheduled_notification_rules_json", null) ?: return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val daysArr = o.optJSONArray("days")
+            val daysList = if (daysArr != null) {
+                List(daysArr.length()) { d -> daysArr.optInt(d) }
+            } else {
+                emptyList()
+            }
+            ScheduledNotificationRule(
+                id = o.optString("id", "rule_$i"),
+                label = o.optString("label", "Bildirim"),
+                hour = o.optInt("hour", 9),
+                minute = o.optInt("minute", 0),
+                daysOfWeek = daysList,
+                categoryFilter = o.optString("category", "Tümü"),
+                customMessage = o.optString("customMsg", ""),
+                enabled = o.optBoolean("enabled", true)
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveScheduledNotificationRules(prefs: SharedPreferences, rules: List<ScheduledNotificationRule>) {
+    try {
+        val arr = JSONArray()
+        rules.forEach { r ->
+            val daysArr = JSONArray()
+            r.daysOfWeek.forEach { daysArr.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("label", r.label)
+                    put("hour", r.hour)
+                    put("minute", r.minute)
+                    put("days", daysArr)
+                    put("category", r.categoryFilter)
+                    put("customMsg", r.customMessage)
+                    put("enabled", r.enabled)
+                }
+            )
+        }
+        prefs.edit().putString("scheduled_notification_rules_json", arr.toString()).apply()
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 private fun CategoryDropdownBar(
     selectedCategory: String,
@@ -1877,7 +2309,7 @@ private fun colorForCategory(category: String, url: String): Color {
         category.equals("Haberler", true) -> Color(0xFF2563EB)
         category.equals("Sosyal", true) -> Color(0xFF9333EA)
         category.contains("Teknoloji", true) || category.contains("Bilim", true) -> Color(0xFF0891B2)
-        category.contains("Eğitim", true) || category.contains("Tarih", true) -> Color(0xFFD97706)
+        category.contains("Eğitim", true) || category.contains("Tarih", true) || category.contains("AUZEF", true) -> Color(0xFFD97706)
         category.contains("Finans", true) || category.contains("Ekonomi", true) -> Color(0xFF0D9488)
         else -> Color(0xFF6366F1)
     }
@@ -1891,7 +2323,7 @@ private fun iconForCategory(category: String, url: String): ImageVector {
         category.equals("Spor", true) -> Icons.Default.SportsSoccer
         category.equals("Haberler", true) -> Icons.Default.Newspaper
         category.equals("Sosyal", true) -> Icons.Default.Groups
-        category.contains("Eğitim", true) || category.contains("Tarih", true) -> Icons.Default.School
+        category.contains("Eğitim", true) || category.contains("Tarih", true) || category.contains("AUZEF", true) -> Icons.Default.School
         category.contains("Finans", true) || category.contains("Ekonomi", true) -> Icons.Default.TrendingUp
         else -> Icons.Default.Language
     }
@@ -2049,7 +2481,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.0)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.1)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
@@ -2299,7 +2731,7 @@ private fun saveReadingList(prefs: SharedPreferences, items: List<RssHeadlineIte
     }
 }
 
-private fun defaultCategories(): List<String> = listOf("Spor", "Haberler", "Teknoloji", "Ekonomi", "Sosyal")
+private fun defaultCategories(): List<String> = listOf("Spor", "Haberler", "AUZEF", "Teknoloji", "Ekonomi", "Sosyal")
 
 private fun loadCategories(prefs: SharedPreferences): List<String> {
     val raw = prefs.getString("media_categories_json", null) ?: return defaultCategories()
@@ -2322,12 +2754,12 @@ private fun saveCategories(prefs: SharedPreferences, cats: List<String>) {
 }
 
 private fun loadPinnedTabCategories(prefs: SharedPreferences): List<String> {
-    val raw = prefs.getString("pinned_tab_categories_json", null) ?: return listOf("Spor", "Haberler", "Teknoloji")
+    val raw = prefs.getString("pinned_tab_categories_json", null) ?: return listOf("Spor", "Haberler", "AUZEF")
     return try {
         val arr = JSONArray(raw)
         List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() && it != "Tümü" }.distinct()
     } catch (_: Exception) {
-        listOf("Spor", "Haberler", "Teknoloji")
+        listOf("Spor", "Haberler", "AUZEF")
     }
 }
 
@@ -2360,6 +2792,10 @@ private fun defaultMediaSources(): List<MediaSourceItem> = listOf(
     MediaSourceItem("nw_9", "Milliyet", "Haberler", "https://www.milliyet.com.tr", "Gündem ve güncel gelişmeler", rssUrl = "https://www.milliyet.com.tr/rss/rssnew/sondakikarss.xml"),
     MediaSourceItem("nw_10", "Sabah", "Haberler", "https://www.sabah.com.tr", "Türkiye ve dünya gündemi", rssUrl = "https://www.sabah.com.tr/rss/sondakika.xml"),
     MediaSourceItem("nw_11", "Yeni Şafak", "Haberler", "https://www.yenisafak.com", "Güncel haber ve analizler", rssUrl = "https://www.yenisafak.com/rss?xml=gundem"),
+    MediaSourceItem("au_1", "AUZEF Öğrenme Sistemi", "AUZEF", "https://auzefalms.istanbul.edu.tr", "Ders videoları, PDF üniteler ve deneme sınavları", isPinned = true),
+    MediaSourceItem("au_2", "İÜ AKSİS Portalı", "AUZEF", "https://aksis.istanbul.edu.tr", "Sınav giriş belgeleri, duyurular ve notlar", isPinned = true),
+    MediaSourceItem("au_3", "Devlet Arşivleri", "AUZEF", "https://www.devletarsivleri.gov.tr", "Osmanlı ve Cumhuriyet arşiv belgeleri"),
+    MediaSourceItem("au_4", "DergiPark Akademik", "AUZEF", "https://dergipark.org.tr", "Tarih ve sosyal bilimler akademik makaleleri"),
     MediaSourceItem("tk_1", "Webtekno", "Teknoloji", "https://www.webtekno.com", "Teknoloji, bilim ve mobil haberler", rssUrl = "https://www.webtekno.com/rss.xml"),
     MediaSourceItem("tk_2", "ShiftDelete.Net", "Teknoloji", "https://shiftdelete.net", "Donanım, yazılım ve incelemeler", rssUrl = "https://shiftdelete.net/feed"),
     MediaSourceItem("tk_3", "DonanımHaber", "Teknoloji", "https://www.donanimhaber.com", "Teknoloji gündemi ve forum", rssUrl = "https://www.donanimhaber.com/rss/tum/"),
