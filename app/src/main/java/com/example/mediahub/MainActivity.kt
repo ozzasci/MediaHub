@@ -153,7 +153,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.6"
+private const val CURRENT_APP_VERSION = "2.7"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 private const val COPYRIGHT_TEXT = "© 2026 Oğuz Bulut • Medya Hub v$CURRENT_APP_VERSION • Tüm Hakları Saklıdır."
@@ -993,7 +993,6 @@ fun MediaHubApp(
         categories.sortedByDescending { usageMap[it] ?: 0 }
     }
 
-    // Sadece kullanıcının raptiyeli tuttuğu sekmeler üst barda gösterilir (kaldırılanlar geri gelmez)
     val quickCategoryTabs = remember(pinnedTabCategories, categories) {
         pinnedTabCategories.filter { it in categories }
     }
@@ -1008,7 +1007,7 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${sources.size} Akış • ${quizBank.size} Soru", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        Text("${sources.size} Akış • ${broadcasts.size} Yayın", color = themeStyle.textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
@@ -3357,7 +3356,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.6)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.7)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
@@ -3515,10 +3514,36 @@ private fun defaultLiveBroadcasts(): List<LiveBroadcastItem> = listOf(
     LiveBroadcastItem("tv_6", "Habertürk TV Canlı", "TV", "Haber", "https://www.haberturk.com/canliyayin", "Gündem ve tartışma programları"),
     LiveBroadcastItem("tv_7", "CNN Türk Canlı", "TV", "Haber", "https://www.cnnturk.com/canli-yayin", "Son dakika ve canlı yayın"),
     LiveBroadcastItem("tv_8", "A Spor Canlı", "TV", "Spor", "https://www.aspor.com.tr/webtv/canli-yayin", "Canlı futbol ve transfer yayını"),
+    LiveBroadcastItem("tv_9", "beIN SPORTS Haber", "TV", "Spor", "https://beinsports.com.tr/canli-yayin", "Canlı spor haberleri ve özetler"),
+    LiveBroadcastItem("tv_10", "FB TV", "TV", "Kulüp & Spor", "https://www.fenerbahce.org/fbtv", "Fenerbahçe resmi TV yayını"),
+    LiveBroadcastItem("tv_11", "GS TV", "TV", "Kulüp & Spor", "https://www.galatasaray.org/sl/galatasaray-tv/6", "Galatasaray resmi TV yayını"),
+    LiveBroadcastItem("tv_12", "TJK TV", "TV", "At Yarışı & Spor", "https://www.tjk.org/TR/YarisSever/Static/Page/TJKTV", "Canlı yarış yayınları"),
+    LiveBroadcastItem("tv_13", "Tay TV", "TV", "Spor", "https://www.taytv.com.tr/canli-yayin", "At yarışı ve spor yayını"),
+    LiveBroadcastItem("tv_14", "Sports TV", "TV", "Spor", "https://www.sportstv.com.tr/canli-yayin", "Çoklu spor yayınları"),
     LiveBroadcastItem("rd_1", "TRT FM Canlı", "Radyo", "Müzik", "https://www.trtdinle.com/radio/trt-fm", "Türkçe pop ve canlı yayın"),
     LiveBroadcastItem("rd_2", "TRT Radyo 1", "Radyo", "Haber & Kültür", "https://www.trtdinle.com/radio/radyo-1", "Haber, kültür ve eğitim programları"),
     LiveBroadcastItem("rd_3", "PowerTürk FM", "Radyo", "Müzik", "https://www.powerapp.com.tr/radyolar/powerturk", "Türkçe hit müzik yayını"),
-    LiveBroadcastItem("rd_4", "Kral FM Canlı", "Radyo", "Müzik", "https://www.kralmuzik.com.tr/radyo/kral-fm", "Arabesk ve fantezi müzik")
+    LiveBroadcastItem("rd_4", "Kral FM Canlı", "Radyo", "Müzik", "https://www.kralmuzik.com.tr/radyo/kral-fm", "Arabesk ve fantezi müzik"),
+    LiveBroadcastItem("rd_5", "Best FM", "Radyo", "Türkçe Pop", "https://www.bestfm.com.tr", "Türkçe pop müzik yayını"),
+    LiveBroadcastItem("rd_6", "Süper FM", "Radyo", "Türkçe Pop", "https://karnaval.com/radyolar/superfm", "Türkçe pop hitler"),
+    LiveBroadcastItem("rd_7", "JoyTürk", "Radyo", "Slow & Akustik", "https://karnaval.com/radyolar/joyturk", "Türkçe slow ve akustik şarkılar"),
+    LiveBroadcastItem("rd_8", "Joy FM", "Radyo", "Yabancı Slow", "https://karnaval.com/radyolar/joyfm", "Yabancı slow parçalar"),
+    LiveBroadcastItem("rd_9", "Metro FM", "Radyo", "Yabancı Hit", "https://karnaval.com/radyolar/metrofm", "Yabancı hit müzik"),
+    LiveBroadcastItem("rd_10", "Virgin Radio Türkiye", "Radyo", "Yabancı Pop", "https://karnaval.com/radyolar/virginradioturkiye", "Yabancı pop yayın"),
+    LiveBroadcastItem("rd_11", "Radyo Fenomen", "Radyo", "Türkçe & Yabancı Hit", "https://www.radyofenomen.com", "Güncel hit şarkılar"),
+    LiveBroadcastItem("rd_12", "Number1 FM", "Radyo", "Yabancı Müzik", "https://www.numberone.com.tr/radyo/number1-fm", "Yabancı müzik listeleri"),
+    LiveBroadcastItem("rd_13", "Number1 Türk FM", "Radyo", "Türkçe Pop", "https://www.numberone.com.tr/radyo/number1-turk-fm", "Türkçe pop müzik"),
+    LiveBroadcastItem("rd_14", "Slow Türk", "Radyo", "Türkçe Slow", "https://www.slowturk.com.tr", "Duygusal ve slow şarkılar"),
+    LiveBroadcastItem("rd_15", "Radyo D", "Radyo", "Türkçe Pop", "https://www.radyod.com", "Türkçe pop müzik yayını"),
+    LiveBroadcastItem("rd_16", "CNN Türk Radyo", "Radyo", "Haber", "https://www.cnnturk.com/radyo", "Canlı haber ve gündem radyosu"),
+    LiveBroadcastItem("rd_17", "Habertürk Radyo", "Radyo", "Haber", "https://www.haberturkradyo.com.tr", "Haber ve ekonomi yayını"),
+    LiveBroadcastItem("rd_18", "A Haber Radyo", "Radyo", "Haber", "https://www.ahaber.com.tr/radyo-dinle", "Canlı haber radyosu"),
+    LiveBroadcastItem("rd_19", "Radyo Spor", "Radyo", "Spor", "https://www.radyospor.com", "Canlı spor programları"),
+    LiveBroadcastItem("rd_20", "Lig Radyo", "Radyo", "Spor", "https://www.ligradyo.com.tr", "Futbol ve spor yayınları"),
+    LiveBroadcastItem("rd_21", "Baba Radyo", "Radyo", "Arabesk & Fantezi", "https://www.babaradyo.com", "Arabesk ve fantezi müzik"),
+    LiveBroadcastItem("rd_22", "Radyo Seymen", "Radyo", "Oyun Havası & Yöresel", "https://www.radyoseymen.com.tr", "Ankara oyun havaları ve yöresel"),
+    LiveBroadcastItem("rd_23", "Radyo 45'lik", "Radyo", "Nostalji (70'ler-80'ler)", "https://www.radyo45lik.com", "70'ler ve 80'ler nostalji"),
+    LiveBroadcastItem("rd_24", "Pal Nostalji", "Radyo", "Türkçe Nostalji", "https://www.palnostalji.com.tr", "Türkçe nostalji şarkılar")
 )
 
 private fun loadLiveBroadcasts(prefs: SharedPreferences): List<LiveBroadcastItem> {
