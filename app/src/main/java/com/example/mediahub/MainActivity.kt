@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
@@ -83,6 +85,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -147,7 +150,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.1"
+private const val CURRENT_APP_VERSION = "2.2"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 
@@ -260,14 +263,25 @@ data class LiveBroadcastItem(
     val note: String
 )
 
+data class QuizQuestionItem(
+    val id: String,
+    val subject: String,
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String = ""
+)
+
 data class ScheduledNotificationRule(
     val id: String,
     val label: String,
     val hour: Int,
     val minute: Int,
     val daysOfWeek: List<Int>,
-    val categoryFilter: String,
-    val customMessage: String,
+    val mode: String = "RSS", // "RSS", "NOTE", "QUIZ"
+    val categoryFilter: String = "Tümü",
+    val customMessage: String = "",
+    val quizQuestionId: String = "",
     val enabled: Boolean = true
 )
 
@@ -292,10 +306,8 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         val rule = rules.firstOrNull { it.id == ruleId } ?: return
         if (!rule.enabled) return
 
-        // Bir sonraki gün için alarmı yeniden kur
         scheduleSingleNotificationRule(context, rule)
 
-        // Gün filtresi kontrolü
         val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
         if (rule.daysOfWeek.isNotEmpty() && today !in rule.daysOfWeek) {
             return
@@ -304,39 +316,67 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (rule.customMessage.isNotBlank()) {
-                    sendCustomScheduledNotification(
-                        context = context,
-                        title = rule.label,
-                        body = rule.customMessage,
-                        targetUrl = null,
-                        notifId = rule.id.hashCode()
-                    )
-                } else {
-                    val sources = loadMediaSources(prefs)
-                    val filteredSources = if (rule.categoryFilter == "Tümü") {
-                        sources
-                    } else {
-                        sources.filter { it.category.equals(rule.categoryFilter, true) }
+                when (rule.mode) {
+                    "QUIZ" -> {
+                        val bank = loadQuizBank(prefs)
+                        if (bank.isNotEmpty()) {
+                            val selectedQ = if (rule.quizQuestionId.isNotBlank()) {
+                                bank.firstOrNull { it.id == rule.quizQuestionId } ?: pickNextSequentialQuestion(prefs, bank)
+                            } else {
+                                pickNextSequentialQuestion(prefs, bank)
+                            }
+                            val letters = listOf("A", "B", "C", "D", "E")
+                            val optionsText = selectedQ.options.mapIndexed { idx, opt ->
+                                "${letters.getOrElse(idx) { "${idx + 1}" }}) $opt"
+                            }.joinToString("  ")
+                            sendCustomScheduledNotification(
+                                context = context,
+                                title = "Test Sorusu (${selectedQ.subject})",
+                                body = "${selectedQ.question}\n$optionsText",
+                                targetUrl = null,
+                                quizId = selectedQ.id,
+                                notifId = rule.id.hashCode()
+                            )
+                        }
                     }
-                    val headlines = fetchAllRssHeadlines(filteredSources)
-                    val topHeadline = headlines.firstOrNull()
-                    if (topHeadline != null) {
-                        sendCustomScheduledNotification(
-                            context = context,
-                            title = "${rule.label} • ${topHeadline.sourceTitle}",
-                            body = topHeadline.title,
-                            targetUrl = topHeadline.link,
-                            notifId = rule.id.hashCode()
-                        )
-                    } else {
+                    "NOTE" -> {
                         sendCustomScheduledNotification(
                             context = context,
                             title = rule.label,
-                            body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
+                            body = rule.customMessage.ifBlank { "Hatırlatma zamanı geldi." },
                             targetUrl = null,
+                            quizId = null,
                             notifId = rule.id.hashCode()
                         )
+                    }
+                    else -> {
+                        val sources = loadMediaSources(prefs)
+                        val filteredSources = if (rule.categoryFilter == "Tümü") {
+                            sources
+                        } else {
+                            sources.filter { it.category.equals(rule.categoryFilter, true) }
+                        }
+                        val headlines = fetchAllRssHeadlines(filteredSources)
+                        val topHeadline = headlines.firstOrNull()
+                        if (topHeadline != null) {
+                            sendCustomScheduledNotification(
+                                context = context,
+                                title = "${rule.label} • ${topHeadline.sourceTitle}",
+                                body = topHeadline.title,
+                                targetUrl = topHeadline.link,
+                                quizId = null,
+                                notifId = rule.id.hashCode()
+                            )
+                        } else {
+                            sendCustomScheduledNotification(
+                                context = context,
+                                title = rule.label,
+                                body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
+                                targetUrl = null,
+                                quizId = null,
+                                notifId = rule.id.hashCode()
+                            )
+                        }
                     }
                 }
             } finally {
@@ -344,6 +384,13 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+private fun pickNextSequentialQuestion(prefs: SharedPreferences, bank: List<QuizQuestionItem>): QuizQuestionItem {
+    val lastIdx = prefs.getInt("quiz_seq_index", -1)
+    val nextIdx = (lastIdx + 1) % bank.size
+    prefs.edit().putInt("quiz_seq_index", nextIdx).apply()
+    return bank[nextIdx]
 }
 
 private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNotificationRule) {
@@ -401,6 +448,7 @@ private fun sendCustomScheduledNotification(
     title: String,
     body: String,
     targetUrl: String?,
+    quizId: String?,
     notifId: Int
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -414,12 +462,17 @@ private fun sendCustomScheduledNotification(
             "Medya Hub Bildirimleri",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Programlı ve son dakika haber bildirimleri"
+            description = "Programlı test soruları, hatırlatmalar ve son dakika bildirimleri"
         }
         nm.createNotificationChannel(channel)
     }
 
-    val clickIntent = if (!targetUrl.isNullOrBlank()) {
+    val clickIntent = if (!quizId.isNullOrBlank()) {
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_quiz_id", quizId)
+        }
+    } else if (!targetUrl.isNullOrBlank()) {
         Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
@@ -469,6 +522,7 @@ class BreakingNewsWorker(
                 title = "Son Dakika • ${latest.sourceTitle}",
                 body = latest.title,
                 targetUrl = latest.link,
+                quizId = null,
                 notifId = latest.link.hashCode()
             )
         }
@@ -485,6 +539,7 @@ class MainActivity : ComponentActivity() {
         } else {
             null
         }
+        val initialQuizId = intent?.getStringExtra("open_quiz_id")
 
         val prefs = getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
         rescheduleAllNotificationRules(this, loadScheduledNotificationRules(prefs))
@@ -513,6 +568,7 @@ class MainActivity : ComponentActivity() {
                 MediaHubApp(
                     themeStyle = themeStyle,
                     initialSharedUrl = sharedUrl,
+                    initialQuizId = initialQuizId,
                     onSelectTheme = { selected ->
                         themeStyle = selected
                         prefs.edit().putString("app_theme_style", selected.id).apply()
@@ -537,6 +593,7 @@ private fun scheduleBreakingNewsWorker(context: Context) {
 fun MediaHubApp(
     themeStyle: AppThemeStyle,
     initialSharedUrl: String?,
+    initialQuizId: String?,
     onSelectTheme: (AppThemeStyle) -> Unit
 ) {
     val context = LocalContext.current
@@ -567,6 +624,16 @@ fun MediaHubApp(
     var headlines by remember { mutableStateOf<List<RssHeadlineItem>>(emptyList()) }
     var readingList by remember { mutableStateOf(loadReadingList(prefs)) }
     var scheduledRules by remember { mutableStateOf(loadScheduledNotificationRules(prefs)) }
+    var quizBank by remember { mutableStateOf(loadQuizBank(prefs)) }
+    var activeQuizQuestion by remember {
+        mutableStateOf(
+            if (!initialQuizId.isNullOrBlank()) {
+                loadQuizBank(prefs).firstOrNull { it.id == initialQuizId }
+            } else {
+                null
+            }
+        )
+    }
     var isLoadingRss by remember { mutableStateOf(false) }
 
     var autoBreakingEnabled by remember { mutableStateOf(prefs.getBoolean("breaking_notifications_enabled", false)) }
@@ -627,6 +694,11 @@ fun MediaHubApp(
     fun updateReadingList(next: List<RssHeadlineItem>) {
         readingList = next
         saveReadingList(prefs, next)
+    }
+
+    fun updateQuizBank(next: List<QuizQuestionItem>) {
+        quizBank = next
+        saveQuizBank(prefs, next)
     }
 
     fun updateScheduledRules(next: List<ScheduledNotificationRule>) {
@@ -773,7 +845,7 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${headlines.size} Manşet • $activeAlarmsCount Zamanlı Bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        Text("${quizBank.size} Test Sorusu • $activeAlarmsCount Alarm", color = themeStyle.textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
@@ -785,7 +857,7 @@ fun MediaHubApp(
                     }) {
                         Icon(
                             Icons.Default.AccessTime,
-                            contentDescription = "Bildirim Programla",
+                            contentDescription = "Bildirim & Test Programla",
                             tint = if (activeAlarmsCount > 0) Color(0xFFF59E0B) else themeStyle.textSecondary
                         )
                     }
@@ -1500,13 +1572,122 @@ fun MediaHubApp(
         }
     }
 
+    // Etkileşimli Test Çözüm Penceresi (Bildirime tıklanınca veya "Şimdi Çöz" ile açılır)
+    activeQuizQuestion?.let { q ->
+        var selectedOption by remember(q.id) { mutableIntStateOf(-1) }
+        val letters = listOf("A", "B", "C", "D", "E")
+
+        AlertDialog(
+            onDismissRequest = { activeQuizQuestion = null },
+            containerColor = themeStyle.card,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Quiz, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Test Sorusu • ${q.subject}", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(q.question, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    q.options.forEachIndexed { idx, optText ->
+                        val isPicked = selectedOption == idx
+                        val isCorrect = idx == q.correctIndex
+                        val bgTint = when {
+                            selectedOption == -1 -> themeStyle.altCard
+                            isCorrect -> Color(0xFF16A34A).copy(alpha = 0.2f)
+                            isPicked && !isCorrect -> Color(0xFFEF4444).copy(alpha = 0.2f)
+                            else -> themeStyle.altCard
+                        }
+                        val borderTint = when {
+                            selectedOption == -1 -> themeStyle.border
+                            isCorrect -> Color(0xFF16A34A)
+                            isPicked && !isCorrect -> Color(0xFFEF4444)
+                            else -> themeStyle.border
+                        }
+
+                        Surface(
+                            color = bgTint,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, borderTint, RoundedCornerShape(10.dp))
+                                .clickable { selectedOption = idx }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${letters.getOrElse(idx) { "${idx + 1}" }})",
+                                    color = themeStyle.primary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(optText, color = themeStyle.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                if (selectedOption != -1 && isCorrect) {
+                                    Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedOption != -1 && q.explanation.isNotBlank()) {
+                        Surface(
+                            color = themeStyle.bg,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Açıklama: ${q.explanation}",
+                                color = themeStyle.textSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (quizBank.isNotEmpty()) {
+                        activeQuizQuestion = pickNextSequentialQuestion(prefs, quizBank)
+                    } else {
+                        activeQuizQuestion = null
+                    }
+                }) {
+                    Text("Sonraki Soru")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeQuizQuestion = null }) { Text("Kapat", color = themeStyle.textSecondary) }
+            }
+        )
+    }
+
     if (showScheduleDialog) {
-        var newRuleLabel by remember { mutableStateOf("Gündem Özeti") }
-        var selectedHour by remember { mutableIntStateOf(9) }
+        var newRuleLabel by remember { mutableStateOf("AUZEF Test Hatırlatması") }
+        var selectedHour by remember { mutableIntStateOf(10) }
         var selectedMinute by remember { mutableIntStateOf(0) }
         var selectedDays by remember { mutableStateOf<List<Int>>(emptyList()) }
+        var ruleMode by remember { mutableStateOf("QUIZ") } // "QUIZ", "NOTE", "RSS"
         var selectedCat by remember { mutableStateOf("Tümü") }
         var customMsg by remember { mutableStateOf("") }
+
+        var qSubject by remember { mutableStateOf("AUZEF Tarih") }
+        var qText by remember { mutableStateOf("") }
+        var optA by remember { mutableStateOf("") }
+        var optB by remember { mutableStateOf("") }
+        var optC by remember { mutableStateOf("") }
+        var optD by remember { mutableStateOf("") }
+        var correctIdx by remember { mutableIntStateOf(0) }
+        var qExplanation by remember { mutableStateOf("") }
+        var bulkQuizJson by remember { mutableStateOf("") }
+        var showAddQuestionForm by remember { mutableStateOf(false) }
 
         val dayOptions = listOf(
             Calendar.MONDAY to "Pzt",
@@ -1521,16 +1702,23 @@ fun MediaHubApp(
         AlertDialog(
             onDismissRequest = { showScheduleDialog = false },
             containerColor = themeStyle.card,
-            title = { Text("Bildirim Programla (Saat & Gün)", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            title = { Text("Bildirim & Test Sorusu Programla", color = themeStyle.textPrimary, fontSize = 16.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("Bildirim Türü:", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = ruleMode == "QUIZ", onClick = { ruleMode = "QUIZ" }, label = { Text("Test Sorusu", fontSize = 11.sp) })
+                        FilterChip(selected = ruleMode == "NOTE", onClick = { ruleMode = "NOTE" }, label = { Text("Özel Not", fontSize = 11.sp) })
+                        FilterChip(selected = ruleMode == "RSS", onClick = { ruleMode = "RSS" }, label = { Text("Manşet", fontSize = 11.sp) })
+                    }
+
                     OutlinedTextField(
                         value = newRuleLabel,
                         onValueChange = { newRuleLabel = it },
-                        label = { Text("Bildirim Başlığı (Örn: Sabah Gündemi)") },
+                        label = { Text("Hatırlatma Başlığı") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1561,7 +1749,7 @@ fun MediaHubApp(
                         }
                     }
 
-                    Text("Günler (Seçilmezse Her Gün gönderir):", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    Text("Günler (Boş bırakılırsa Her Gün):", color = themeStyle.textSecondary, fontSize = 11.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(dayOptions) { (dayVal, dayName) ->
                             val isSel = dayVal in selectedDays
@@ -1575,32 +1763,126 @@ fun MediaHubApp(
                         }
                     }
 
-                    Text("Bildirim İçeriği (Kategori veya Özel Not):", color = themeStyle.textSecondary, fontSize = 11.sp)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        item {
-                            FilterChip(
-                                selected = selectedCat == "Tümü",
-                                onClick = { selectedCat = "Tümü" },
-                                label = { Text("Tüm Manşetler", fontSize = 10.sp) }
+                    when (ruleMode) {
+                        "QUIZ" -> {
+                            Surface(
+                                color = themeStyle.altCard,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Soru Havuzu: ${quizBank.size} Soru Hazır", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Programlanan saatte havuzdan sıradaki çoktan seçmeli soru bildirim olarak gelir; dokunduğunuzda şıklar açılır.", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            onClick = { showAddQuestionForm = !showAddQuestionForm },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(if (showAddQuestionForm) "Formu Gizle" else "+ Soru Ekle / JSON", fontSize = 10.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (quizBank.isNotEmpty()) {
+                                                    showScheduleDialog = false
+                                                    activeQuizQuestion = pickNextSequentialQuestion(prefs, quizBank)
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("Şimdi Soru Çöz", fontSize = 10.sp)
+                                        }
+                                    }
+
+                                    if (showAddQuestionForm) {
+                                        OutlinedTextField(value = qSubject, onValueChange = { qSubject = it }, label = { Text("Ders / Konu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = qText, onValueChange = { qText = it }, label = { Text("Soru Metni") }, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optA, onValueChange = { optA = it }, label = { Text("A Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("B Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("C Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("D Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("Doğru:", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                            listOf("A", "B", "C", "D").forEachIndexed { i, l ->
+                                                FilterChip(selected = correctIdx == i, onClick = { correctIdx = i }, label = { Text(l, fontSize = 10.sp) })
+                                            }
+                                        }
+                                        OutlinedTextField(value = qExplanation, onValueChange = { qExplanation = it }, label = { Text("Kısa Açıklama (İsteğe Bağlı)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        Button(
+                                            onClick = {
+                                                if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) {
+                                                    val opts = listOf(optA, optB, optC, optD).map { it.trim() }.filter { it.isNotBlank() }
+                                                    val newQ = QuizQuestionItem(
+                                                        id = "q_${System.currentTimeMillis()}",
+                                                        subject = qSubject.trim().ifBlank { "AUZEF" },
+                                                        question = qText.trim(),
+                                                        options = opts,
+                                                        correctIndex = correctIdx.coerceIn(0, opts.lastIndex),
+                                                        explanation = qExplanation.trim()
+                                                    )
+                                                    updateQuizBank(listOf(newQ) + quizBank)
+                                                    qText = ""
+                                                    optA = ""
+                                                    optB = ""
+                                                    optC = ""
+                                                    optD = ""
+                                                    qExplanation = ""
+                                                    Toast.makeText(context, "Soru havuza eklendi", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Soruyu Havuza Kaydet", fontSize = 11.sp)
+                                        }
+
+                                        OutlinedTextField(
+                                            value = bulkQuizJson,
+                                            onValueChange = { bulkQuizJson = it },
+                                            label = { Text("Toplu JSON Soru Aktar") },
+                                            placeholder = { Text("[{\"subject\":\"Tarih\",\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"correctIndex\":0}]", fontSize = 10.sp) },
+                                            maxLines = 3,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val imported = parseQuizBankJson(bulkQuizJson)
+                                                if (imported.isNotEmpty()) {
+                                                    updateQuizBank(imported + quizBank)
+                                                    bulkQuizJson = ""
+                                                    Toast.makeText(context, "${imported.size} test sorusu eklendi", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Geçerli JSON formatı girin", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("JSON Soruları İçe Aktar", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "NOTE" -> {
+                            OutlinedTextField(
+                                value = customMsg,
+                                onValueChange = { customMsg = it },
+                                label = { Text("Hatırlatma Metni") },
+                                placeholder = { Text("Örn: AUZEF Sömürgecilik Tarihi 4. Ünite tekrarı", fontSize = 11.sp) },
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        items(categories) { cat ->
-                            FilterChip(
-                                selected = selectedCat == cat,
-                                onClick = { selectedCat = cat },
-                                label = { Text(cat, fontSize = 10.sp) }
-                            )
+                        else -> {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                item {
+                                    FilterChip(selected = selectedCat == "Tümü", onClick = { selectedCat = "Tümü" }, label = { Text("Tüm Manşetler", fontSize = 10.sp) })
+                                }
+                                items(categories) { cat ->
+                                    FilterChip(selected = selectedCat == cat, onClick = { selectedCat = cat }, label = { Text(cat, fontSize = 10.sp) })
+                                }
+                            }
                         }
                     }
-
-                    OutlinedTextField(
-                        value = customMsg,
-                        onValueChange = { customMsg = it },
-                        label = { Text("Özel Hatırlatma Metni (Boşsa Manşet Çeker)") },
-                        placeholder = { Text("Örn: AUZEF ders tekrar saati!", fontSize = 11.sp) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
 
                     Button(
                         onClick = {
@@ -1609,16 +1891,16 @@ fun MediaHubApp(
                             }
                             val rule = ScheduledNotificationRule(
                                 id = "rule_${System.currentTimeMillis()}",
-                                label = newRuleLabel.trim().ifBlank { "Medya Hub Bildirimi" },
+                                label = newRuleLabel.trim().ifBlank { "Medya Hub" },
                                 hour = selectedHour,
                                 minute = selectedMinute,
                                 daysOfWeek = selectedDays,
+                                mode = ruleMode,
                                 categoryFilter = selectedCat,
                                 customMessage = customMsg.trim(),
                                 enabled = true
                             )
                             updateScheduledRules(listOf(rule) + scheduledRules)
-                            customMsg = ""
                             Toast.makeText(
                                 context,
                                 String.format(Locale.getDefault(), "%02d:%02d için programlandı", selectedHour, selectedMinute),
@@ -1629,12 +1911,17 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Bildirimi Programla")
+                        Text("Alarmı Kaydet")
                     }
 
                     if (scheduledRules.isNotEmpty()) {
-                        Text("Programlı Bildirimler (${scheduledRules.size}):", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Kurulu Alarmlar (${scheduledRules.size}):", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         scheduledRules.forEach { r ->
+                            val modeTag = when (r.mode) {
+                                "QUIZ" -> "Test Sorusu"
+                                "NOTE" -> "Özel Not"
+                                else -> r.categoryFilter
+                            }
                             Surface(
                                 color = themeStyle.altCard,
                                 shape = RoundedCornerShape(10.dp),
@@ -1652,11 +1939,9 @@ fun MediaHubApp(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            "${formatDaysLabel(r.daysOfWeek)} • ${if (r.customMessage.isNotBlank()) r.customMessage else r.categoryFilter}",
+                                            "${formatDaysLabel(r.daysOfWeek)} • $modeTag",
                                             color = themeStyle.textSecondary,
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            fontSize = 10.sp
                                         )
                                     }
                                     Switch(
@@ -1669,8 +1954,7 @@ fun MediaHubApp(
                                     )
                                     IconButton(
                                         onClick = {
-                                            val disabled = r.copy(enabled = false)
-                                            scheduleSingleNotificationRule(context, disabled)
+                                            scheduleSingleNotificationRule(context, r.copy(enabled = false))
                                             updateScheduledRules(scheduledRules.filterNot { it.id == r.id })
                                         },
                                         modifier = Modifier.size(28.dp)
@@ -1954,7 +2238,7 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Saat / Gün Bazlı Bildirimleri Yönet ($activeAlarmsCount)")
+                        Text("Saat / Gün Bazlı Bildirim & Testleri Yönet ($activeAlarmsCount)")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
@@ -2113,6 +2397,86 @@ fun MediaHubApp(
     }
 }
 
+private fun defaultQuizQuestions(): List<QuizQuestionItem> = listOf(
+    QuizQuestionItem(
+        id = "def_q_1",
+        subject = "AUZEF Osmanlı Tarihi",
+        question = "Osmanlı Devleti'nde Batı tarzında açılan ilk modern askeri teknik okul aşağıdakilerden hangisidir?",
+        options = listOf("Hendesehane", "Mekteb-i Mülkiye", "Darülfünun", "Mekteb-i Sultani"),
+        correctIndex = 0,
+        explanation = "Hendesehane, 1734 yılında I. Mahmud döneminde Humbaracı Ahmed Paşa'nın katkılarıyla Üsküdar'da açılmıştır."
+    ),
+    QuizQuestionItem(
+        id = "def_q_2",
+        subject = "AUZEF Sömürgecilik Tarihi",
+        question = "Coğrafi Keşifler sonrasında İspanya ve Portekiz arasında dünyayı nüfuz alanlarına bölen 1494 tarihli antlaşma hangisidir?",
+        options = listOf("Vestfalya Antlaşması", "Tordesillas Antlaşması", "Utrecht Antlaşması", "Nanking Antlaşması"),
+        correctIndex = 1,
+        explanation = "1494 Tordesillas Antlaşması ile Papa VI. Alexander arabuluculuğunda yeni keşfedilen topraklar İspanya ve Portekiz arasında paylaştırılmıştır."
+    ),
+    QuizQuestionItem(
+        id = "def_q_3",
+        subject = "AUZEF Yakınçağ Tarihi",
+        question = "Osmanlı Devleti'nde 1876'da ilan edilen Kanun-i Esasi ile kurulan ilk meclisin iki kanadını oluşturan yapılar hangileridir?",
+        options = listOf("Heyet-i Ayan ve Heyet-i Mebusan", "Meclis-i Vala ve Şura-yı Devlet", "Divan-ı Hümayun ve Encümen-i Daniş", "Meclis-i Ali ve Dar-ı Şura"),
+        correctIndex = 0,
+        explanation = "I. Meşrutiyet parlamentosu (Meclis-i Umumi), padişahın atadığı Heyet-i Ayan ile halkın seçtiği Heyet-i Mebusan'dan oluşuyordu."
+    )
+)
+
+private fun parseQuizBankJson(raw: String): List<QuizQuestionItem> {
+    return try {
+        val arr = JSONArray(raw.trim())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val optsArr = o.optJSONArray("options")
+            val opts = if (optsArr != null) {
+                List(optsArr.length()) { k -> optsArr.optString(k) }.filter { it.isNotBlank() }
+            } else {
+                emptyList()
+            }
+            QuizQuestionItem(
+                id = o.optString("id", "q_${System.currentTimeMillis()}_$i"),
+                subject = o.optString("subject", "AUZEF"),
+                question = o.optString("question", ""),
+                options = opts,
+                correctIndex = o.optInt("correctIndex", 0),
+                explanation = o.optString("explanation", "")
+            )
+        }.filter { it.question.isNotBlank() && it.options.size >= 2 }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun loadQuizBank(prefs: SharedPreferences): List<QuizQuestionItem> {
+    val raw = prefs.getString("quiz_bank_json", null) ?: return defaultQuizQuestions()
+    val parsed = parseQuizBankJson(raw)
+    return if (parsed.isEmpty()) defaultQuizQuestions() else parsed
+}
+
+private fun saveQuizBank(prefs: SharedPreferences, items: List<QuizQuestionItem>) {
+    try {
+        val arr = JSONArray()
+        items.forEach { q ->
+            val optsArr = JSONArray()
+            q.options.forEach { optsArr.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("id", q.id)
+                    put("subject", q.subject)
+                    put("question", q.question)
+                    put("options", optsArr)
+                    put("correctIndex", q.correctIndex)
+                    put("explanation", q.explanation)
+                }
+            )
+        }
+        prefs.edit().putString("quiz_bank_json", arr.toString()).apply()
+    } catch (_: Exception) {
+    }
+}
+
 private fun formatDaysLabel(days: List<Int>): String {
     if (days.isEmpty() || days.size == 7) return "Her Gün"
     val map = mapOf(
@@ -2145,8 +2509,10 @@ private fun loadScheduledNotificationRules(prefs: SharedPreferences): List<Sched
                 hour = o.optInt("hour", 9),
                 minute = o.optInt("minute", 0),
                 daysOfWeek = daysList,
+                mode = o.optString("mode", "RSS"),
                 categoryFilter = o.optString("category", "Tümü"),
                 customMessage = o.optString("customMsg", ""),
+                quizQuestionId = o.optString("quizId", ""),
                 enabled = o.optBoolean("enabled", true)
             )
         }
@@ -2168,8 +2534,10 @@ private fun saveScheduledNotificationRules(prefs: SharedPreferences, rules: List
                     put("hour", r.hour)
                     put("minute", r.minute)
                     put("days", daysArr)
+                    put("mode", r.mode)
                     put("category", r.categoryFilter)
                     put("customMsg", r.customMessage)
+                    put("quizId", r.quizQuestionId)
                     put("enabled", r.enabled)
                 }
             )
@@ -2481,7 +2849,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.1)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.2)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
