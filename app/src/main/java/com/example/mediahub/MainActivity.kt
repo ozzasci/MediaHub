@@ -113,7 +113,7 @@ import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val CURRENT_APP_VERSION = "1.6"
+private const val CURRENT_APP_VERSION = "1.8"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 
 data class MediaSourceItem(
