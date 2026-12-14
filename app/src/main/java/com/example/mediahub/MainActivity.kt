@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ContentCopy
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.School
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
@@ -113,7 +117,7 @@ import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val CURRENT_APP_VERSION = "1.8"
+private const val CURRENT_APP_VERSION = "1.9"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 
 data class MediaSourceItem(
@@ -124,6 +128,7 @@ data class MediaSourceItem(
     val note: String,
     val androidPackage: String? = null,
     val isFavorite: Boolean = false,
+    val isPinned: Boolean = false,
     val openCount: Int = 0,
     val rssUrl: String = ""
 )
@@ -135,7 +140,8 @@ data class RssHeadlineItem(
     val category: String,
     val title: String,
     val link: String,
-    val pubDate: String
+    val pubDate: String,
+    val summary: String = ""
 )
 
 data class AppReleaseInfo(
@@ -214,11 +220,12 @@ fun MediaHubApp(
     var rssCategoryFilter by remember { mutableStateOf("Tümü") }
     var rssSourceFilter by remember { mutableStateOf("Tümü") }
     var rssSearchQuery by remember { mutableStateOf("") }
-    var sortMode by remember { mutableStateOf("Varsayılan") }
+    var sortMode by remember { mutableStateOf("Sabitlenenler") }
     var searchQuery by remember { mutableStateOf("") }
 
     var sources by remember { mutableStateOf(loadMediaSources(prefs)) }
     var headlines by remember { mutableStateOf<List<RssHeadlineItem>>(emptyList()) }
+    var readingList by remember { mutableStateOf(loadReadingList(prefs)) }
     var isLoadingRss by remember { mutableStateOf(false) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
@@ -229,6 +236,10 @@ fun MediaHubApp(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var releaseInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var editingItem by remember { mutableStateOf<MediaSourceItem?>(null) }
+
+    var summarizingHeadline by remember { mutableStateOf<RssHeadlineItem?>(null) }
+    var summaryResult by remember { mutableStateOf("") }
+    var isSummarizing by remember { mutableStateOf(false) }
 
     var aiPrompt by remember { mutableStateOf("") }
     var aiCategory by remember { mutableStateOf(categories.firstOrNull() ?: "Spor") }
@@ -255,11 +266,17 @@ fun MediaHubApp(
 
     LaunchedEffect(Unit) {
         refreshHeadlines(sources)
+        releaseInfo = checkLatestGithubRelease(GITHUB_REPO, CURRENT_APP_VERSION)
     }
 
     fun updateSources(next: List<MediaSourceItem>) {
         sources = next
         saveMediaSources(prefs, next)
+    }
+
+    fun updateReadingList(next: List<RssHeadlineItem>) {
+        readingList = next
+        saveReadingList(prefs, next)
     }
 
     fun updateCategories(next: List<String>) {
@@ -352,9 +369,26 @@ fun MediaHubApp(
         }
     }
 
+    fun requestHeadlineSummary(headline: RssHeadlineItem) {
+        if (apiKey.isBlank()) {
+            Toast.makeText(context, "Özet için önce ayarlardan Gemini API anahtarı girin", Toast.LENGTH_SHORT).show()
+            showSettings = true
+            return
+        }
+        summarizingHeadline = headline
+        summaryResult = ""
+        isSummarizing = true
+        coroutineScope.launch {
+            summaryResult = summarizeHeadlineWithGemini(apiKey, headline)
+            isSummarizing = false
+        }
+    }
+
     val latestBySource = remember(headlines) {
         headlines.groupBy { it.sourceId }.mapValues { it.value.firstOrNull() }
     }
+
+    val updateAvailable = releaseInfo?.hasUpdate == true
 
     Scaffold(
         containerColor = bgColor,
@@ -363,12 +397,16 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("${headlines.size} Canlı Manşet • ${sources.size} Kaynak", color = textSecondary, fontSize = 11.sp)
+                        Text("${headlines.size} Manşet • ${readingList.size} Okuma Listesi", color = textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
                     IconButton(onClick = { triggerUpdateCheck() }) {
-                        Icon(Icons.Default.SystemUpdate, contentDescription = "Güncelleme", tint = Color(0xFF0EA5E9))
+                        Icon(
+                            Icons.Default.SystemUpdate,
+                            contentDescription = "Güncelleme",
+                            tint = if (updateAvailable) Color(0xFF16A34A) else Color(0xFF0EA5E9)
+                        )
                     }
                     IconButton(onClick = { showCategoryDialog = true }) {
                         Icon(Icons.Default.Category, contentDescription = "Kategoriler", tint = Color(0xFF8B5CF6))
@@ -474,7 +512,7 @@ fun MediaHubApp(
                     }
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Varsayılan", "En Sık Açılan", "A-Z").forEach { mode ->
+                        listOf("Sabitlenenler", "En Sık Açılan", "A-Z").forEach { mode ->
                             FilterChip(
                                 selected = sortMode == mode,
                                 onClick = { sortMode = mode },
@@ -494,6 +532,7 @@ fun MediaHubApp(
                             catOk && qOk
                         }
                         when (sortMode) {
+                            "Sabitlenenler" -> base.sortedByDescending { it.isPinned }
                             "En Sık Açılan" -> base.sortedByDescending { it.openCount }
                             "A-Z" -> base.sortedBy { it.title.lowercase() }
                             else -> base
@@ -506,7 +545,7 @@ fun MediaHubApp(
                                 item = item,
                                 latestHeadline = latestBySource[item.id],
                                 cardColor = cardColor,
-                                borderColor = borderColor,
+                                borderColor = if (item.isPinned) Color(0xFF0A84FF) else borderColor,
                                 textPrimary = textPrimary,
                                 textSecondary = textSecondary,
                                 appInstalled = isPackageInstalled(item.androidPackage),
@@ -523,6 +562,11 @@ fun MediaHubApp(
                                     rssSourceFilter = item.title
                                     rssCategoryFilter = "Tümü"
                                     selectedTab = 1
+                                },
+                                onTogglePin = {
+                                    updateSources(
+                                        sources.map { if (it.id == item.id) it.copy(isPinned = !it.isPinned) else it }
+                                    )
                                 },
                                 onToggleFavorite = {
                                     updateSources(
@@ -543,7 +587,7 @@ fun MediaHubApp(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Canlı RSS Haber & Spor Manşetleri", color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("Başlığa dokunarak haberi uygulama içinde okuyun.", color = textSecondary, fontSize = 11.sp)
+                            Text("Haberi okuyabilir, sonra okumak için kaydedebilir veya özetletebilirsiniz.", color = textSecondary, fontSize = 11.sp)
                         }
                         Button(
                             onClick = { refreshHeadlines(sources) },
@@ -638,6 +682,7 @@ fun MediaHubApp(
                     } else {
                         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(visibleHeadlines, key = { it.id }) { h ->
+                                val isSaved = readingList.any { it.link == h.link }
                                 Surface(
                                     color = cardColor,
                                     shape = RoundedCornerShape(14.dp),
@@ -649,53 +694,89 @@ fun MediaHubApp(
                                             openInCustomTabs(h.link)
                                         }
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val accent = colorForCategory(h.category, h.link)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(accent.copy(alpha = 0.15f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = iconForCategory(h.category, h.link),
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = "${h.sourceTitle} • ${h.category}",
-                                                    color = accent,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val accent = colorForCategory(h.category, h.link)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(accent.copy(alpha = 0.15f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = iconForCategory(h.category, h.link),
+                                                    contentDescription = null,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
-                                                if (h.pubDate.isNotBlank()) {
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(h.pubDate, color = textSecondary, fontSize = 10.sp)
-                                                }
                                             }
-                                            Text(
-                                                text = h.title,
-                                                color = textPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = "${h.sourceTitle} • ${h.category}",
+                                                        color = accent,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    if (h.pubDate.isNotBlank()) {
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(h.pubDate, color = textSecondary, fontSize = 10.sp)
+                                                    }
+                                                }
+                                                Text(
+                                                    text = h.title,
+                                                    color = textPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                        IconButton(
-                                            onClick = { shareText("${h.title}\n${h.link}") },
-                                            modifier = Modifier.size(30.dp)
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(Icons.Default.Share, "Paylaş", tint = textSecondary, modifier = Modifier.size(16.dp))
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (isSaved) {
+                                                        updateReadingList(readingList.filterNot { it.link == h.link })
+                                                        Toast.makeText(context, "Okuma listesinden çıkarıldı", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        updateReadingList(listOf(h) + readingList)
+                                                        Toast.makeText(context, "Okuma listesine kaydedildi", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    if (isSaved) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                                    null,
+                                                    tint = if (isSaved) Color(0xFF16A34A) else Color(0xFF0A84FF),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (isSaved) "Listede" else "Sonra Oku", fontSize = 10.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { requestHeadlineSummary(h) },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Summarize, null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("AI Özet", fontSize = 10.sp)
+                                            }
+                                            IconButton(
+                                                onClick = { shareText("${h.title}\n${h.link}") },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.Share, "Paylaş", tint = textSecondary, modifier = Modifier.size(16.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -732,6 +813,11 @@ fun MediaHubApp(
                                     rssSourceFilter = item.title
                                     selectedTab = 1
                                 },
+                                onTogglePin = {
+                                    updateSources(
+                                        sources.map { if (it.id == item.id) it.copy(isPinned = !it.isPinned) else it }
+                                    )
+                                },
                                 onToggleFavorite = {
                                     updateSources(
                                         sources.map { if (it.id == item.id) it.copy(isFavorite = !it.isFavorite) else it }
@@ -748,6 +834,43 @@ fun MediaHubApp(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (readingList.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Sonra Oku Listesi (${readingList.size})", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { updateReadingList(emptyList()) }) {
+                                Text("Tümünü Temizle", fontSize = 11.sp, color = Color(0xFFEF4444))
+                            }
+                        }
+                        readingList.forEach { savedItem ->
+                            Surface(
+                                color = altCardColor,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, Color(0xFF0A84FF).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                    .clickable { openInCustomTabs(savedItem.link) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("${savedItem.sourceTitle} • ${savedItem.category}", color = Color(0xFF0A84FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(savedItem.title, color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = { requestHeadlineSummary(savedItem) }) {
+                                        Icon(Icons.Default.Summarize, "Özetle", tint = Color(0xFF8B5CF6))
+                                    }
+                                    IconButton(onClick = {
+                                        updateReadingList(readingList.filterNot { it.link == savedItem.link })
+                                    }) {
+                                        Icon(Icons.Default.Delete, "Sil", tint = textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         color = cardColor,
                         shape = RoundedCornerShape(16.dp),
@@ -814,6 +937,7 @@ fun MediaHubApp(
                                         url = cleanUrl,
                                         note = newNote.trim().ifBlank { "$newCategory kaynağı" },
                                         isFavorite = true,
+                                        isPinned = true,
                                         rssUrl = cleanRss
                                     )
                                     val nextList = listOf(item) + sources
@@ -835,7 +959,7 @@ fun MediaHubApp(
                     }
 
                     val favs = sources.filter { it.isFavorite }
-                    Text("Favoriler (${favs.size})", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("Favori Siteler (${favs.size})", color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     favs.forEach { item ->
                         Surface(
                             color = cardColor,
@@ -948,7 +1072,7 @@ fun MediaHubApp(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            val saved = sug.copy(id = "ai_${System.currentTimeMillis()}", isFavorite = true)
+                                            val saved = sug.copy(id = "ai_${System.currentTimeMillis()}", isFavorite = true, isPinned = true)
                                             updateSources(listOf(saved) + sources)
                                             Toast.makeText(context, "${sug.category} akışına eklendi", Toast.LENGTH_SHORT).show()
                                         },
@@ -969,6 +1093,37 @@ fun MediaHubApp(
                 }
             }
         }
+    }
+
+    summarizingHeadline?.let { target ->
+        AlertDialog(
+            onDismissRequest = { summarizingHeadline = null },
+            containerColor = cardColor,
+            title = { Text("Gemini Haber Özeti", color = textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(target.title, color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (isSummarizing) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("Haber içeriği özetleniyor...", color = textSecondary, fontSize = 12.sp)
+                    } else {
+                        Text(summaryResult, color = textPrimary, fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val url = target.link
+                    summarizingHeadline = null
+                    openInCustomTabs(url)
+                }) {
+                    Text("Tamamını Oku")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { summarizingHeadline = null }) { Text("Kapat", color = textSecondary) }
+            }
+        )
     }
 
     if (showUpdateDialog) {
@@ -1284,6 +1439,7 @@ private fun MediaSourceCard(
     onOpenWeb: () -> Unit,
     onOpenHeadline: (String) -> Unit,
     onShowSourceFeed: () -> Unit,
+    onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEdit: () -> Unit,
     onCopy: () -> Unit
@@ -1311,6 +1467,14 @@ private fun MediaSourceCard(
                         fontSize = 11.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Default.PushPin,
+                        contentDescription = "Sabitle",
+                        tint = if (item.isPinned) Color(0xFF0A84FF) else textSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
@@ -1415,7 +1579,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.6)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/1.9)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
@@ -1441,6 +1605,7 @@ private fun parseRssXml(xml: String, source: MediaSourceItem, maxItems: Int): Li
         var currentTitle = ""
         var currentLink = ""
         var currentDate = ""
+        var currentDesc = ""
 
         while (eventType != XmlPullParser.END_DOCUMENT && result.size < maxItems) {
             val tagName = parser.name?.lowercase() ?: ""
@@ -1451,6 +1616,7 @@ private fun parseRssXml(xml: String, source: MediaSourceItem, maxItems: Int): Li
                         currentTitle = ""
                         currentLink = ""
                         currentDate = ""
+                        currentDesc = ""
                     } else if (insideItem) {
                         when (tagName) {
                             "title" -> currentTitle = cleanHtmlText(parser.nextText())
@@ -1458,9 +1624,8 @@ private fun parseRssXml(xml: String, source: MediaSourceItem, maxItems: Int): Li
                                 val href = parser.getAttributeValue(null, "href")
                                 currentLink = if (!href.isNullOrBlank()) href.trim() else parser.nextText().trim()
                             }
-                            "pubdate", "published", "updated" -> {
-                                currentDate = formatShortPubDate(parser.nextText())
-                            }
+                            "description", "summary" -> currentDesc = cleanHtmlText(parser.nextText()).take(350)
+                            "pubdate", "published", "updated" -> currentDate = formatShortPubDate(parser.nextText())
                         }
                     }
                 }
@@ -1475,7 +1640,8 @@ private fun parseRssXml(xml: String, source: MediaSourceItem, maxItems: Int): Li
                                     category = source.category,
                                     title = currentTitle,
                                     link = currentLink,
-                                    pubDate = currentDate
+                                    pubDate = currentDate,
+                                    summary = currentDesc
                                 )
                             )
                         }
@@ -1562,6 +1728,50 @@ private fun isNewerVersion(latest: String, current: String): Boolean {
     return false
 }
 
+private fun loadReadingList(prefs: SharedPreferences): List<RssHeadlineItem> {
+    val raw = prefs.getString("reading_list_json", null) ?: return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            RssHeadlineItem(
+                id = o.optString("id", "rl_$i"),
+                sourceId = o.optString("sourceId", ""),
+                sourceTitle = o.optString("sourceTitle", "Kaynak"),
+                category = o.optString("category", "Haberler"),
+                title = o.optString("title", ""),
+                link = o.optString("link", ""),
+                pubDate = o.optString("pubDate", ""),
+                summary = o.optString("summary", "")
+            )
+        }.filter { it.title.isNotBlank() && it.link.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveReadingList(prefs: SharedPreferences, items: List<RssHeadlineItem>) {
+    try {
+        val arr = JSONArray()
+        items.forEach {
+            arr.put(
+                JSONObject().apply {
+                    put("id", it.id)
+                    put("sourceId", it.sourceId)
+                    put("sourceTitle", it.sourceTitle)
+                    put("category", it.category)
+                    put("title", it.title)
+                    put("link", it.link)
+                    put("pubDate", it.pubDate)
+                    put("summary", it.summary)
+                }
+            )
+        }
+        prefs.edit().putString("reading_list_json", arr.toString()).apply()
+    } catch (_: Exception) {
+    }
+}
+
 private fun defaultCategories(): List<String> = listOf("Spor", "Haberler", "Sosyal")
 
 private fun loadCategories(prefs: SharedPreferences): List<String> {
@@ -1634,6 +1844,7 @@ private fun parseMediaSourcesJson(raw: String): List<MediaSourceItem> {
                 note = o.optString("note", ""),
                 androidPackage = o.optString("pkg", "").ifBlank { null },
                 isFavorite = o.optBoolean("fav", false),
+                isPinned = o.optBoolean("pin", false),
                 openCount = o.optInt("cnt", 0),
                 rssUrl = o.optString("rss", "")
             )
@@ -1655,6 +1866,7 @@ private fun serializeMediaSources(items: List<MediaSourceItem>): String {
                 put("note", it.note)
                 put("pkg", it.androidPackage ?: "")
                 put("fav", it.isFavorite)
+                put("pin", it.isPinned)
                 put("cnt", it.openCount)
                 put("rss", it.rssUrl)
             }
@@ -1685,6 +1897,46 @@ private fun normalizeUrl(raw: String): String {
 private fun extractFirstUrl(text: String): String? {
     val regex = Regex("""https?://[^\s]+""")
     return regex.find(text)?.value
+}
+
+private suspend fun summarizeHeadlineWithGemini(
+    apiKey: String,
+    headline: RssHeadlineItem
+): String = withContext(Dispatchers.IO) {
+    try {
+        val contextInfo = if (headline.summary.isNotBlank()) "Özet metin: ${headline.summary}" else ""
+        val prompt = """
+            Aşağıdaki Türkçe haber başlığını ve bilgisini 3 kısa, anlaşılır madde halinde özetle:
+            Kaynak: ${headline.sourceTitle}
+            Başlık: ${headline.title}
+            $contextInfo
+        """.trimIndent()
+
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$apiKey")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            doOutput = true
+        }
+        val body = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val resText = (if (code in 200..299) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
+        if (code !in 200..299) return@withContext "Özet alınamadı (HTTP $code)."
+
+        JSONObject(resText)
+            .getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+            .trim()
+    } catch (e: Exception) {
+        "Özet oluşturulurken bağlantı hatası oluştu."
+    }
 }
 
 private suspend fun fetchAiMediaSuggestions(
