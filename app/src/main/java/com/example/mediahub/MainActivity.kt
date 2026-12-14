@@ -57,9 +57,11 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
@@ -150,7 +152,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.3"
+private const val CURRENT_APP_VERSION = "2.5"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 
@@ -272,13 +274,23 @@ data class QuizQuestionItem(
     val explanation: String = ""
 )
 
+data class QuizSessionState(
+    val title: String,
+    val questions: List<QuizQuestionItem>,
+    val currentIndex: Int = 0,
+    val correctCount: Int = 0,
+    val wrongCount: Int = 0,
+    val wrongQuestionsInSession: List<QuizQuestionItem> = emptyList(),
+    val isFinished: Boolean = false
+)
+
 data class ScheduledNotificationRule(
     val id: String,
     val label: String,
-    val hour: Int,
-    val minute: Int,
+    val times: List<String>, // Örn: ["09:00", "13:30", "18:00", "22:15"]
     val daysOfWeek: List<Int>,
-    val mode: String = "RSS", // "RSS", "NOTE", "QUIZ"
+    val mode: String = "QUIZ", // "QUIZ", "NOTE", "RSS"
+    val quizStrategy: String = "FIVE_PER_COURSE", // "RANDOM", "FIVE_PER_COURSE", "WRONG_ONLY"
     val categoryFilter: String = "Tümü",
     val customMessage: String = "",
     val quizQuestionId: String = "",
@@ -303,16 +315,23 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         }
 
         val ruleId = intent.getStringExtra("rule_id") ?: return
+        val slotTime = intent.getStringExtra("slot_time") ?: ""
         val rule = rules.firstOrNull { it.id == ruleId } ?: return
         if (!rule.enabled) return
 
-        scheduleSingleNotificationRule(context, rule)
+        // Aynı saat dilimi için bir sonraki günün alarmını kur
+        if (slotTime.isNotBlank()) {
+            scheduleSingleTimeSlot(context, rule, slotTime)
+        } else {
+            scheduleSingleNotificationRule(context, rule)
+        }
 
         val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
         if (rule.daysOfWeek.isNotEmpty() && today !in rule.daysOfWeek) {
             return
         }
 
+        val notifUniqueId = "${rule.id}_$slotTime".hashCode()
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -320,33 +339,43 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
                     "QUIZ" -> {
                         val bank = loadQuizBank(prefs)
                         if (bank.isNotEmpty()) {
-                            val selectedQ = if (rule.quizQuestionId.isNotBlank()) {
-                                bank.firstOrNull { it.id == rule.quizQuestionId } ?: pickNextSequentialQuestion(prefs, bank)
-                            } else {
-                                pickNextSequentialQuestion(prefs, bank)
+                            val wrongIds = loadWrongQuestionIds(prefs)
+                            val candidatePool = when (rule.quizStrategy) {
+                                "WRONG_ONLY" -> bank.filter { it.id in wrongIds }.ifEmpty { bank }
+                                else -> bank
                             }
+                            val selectedQ = candidatePool.random()
                             val letters = listOf("A", "B", "C", "D", "E")
                             val optionsText = selectedQ.options.mapIndexed { idx, opt ->
                                 "${letters.getOrElse(idx) { "${idx + 1}" }}) $opt"
                             }.joinToString("  ")
+
+                            val strategyLabel = when (rule.quizStrategy) {
+                                "FIVE_PER_COURSE" -> "Karma Deneme"
+                                "WRONG_ONLY" -> "Yanlış Tekrarı"
+                                else -> "Rastgele Soru"
+                            }
+
                             sendCustomScheduledNotification(
                                 context = context,
-                                title = "Test Sorusu (${selectedQ.subject})",
+                                title = "$strategyLabel ($slotTime) • ${selectedQ.subject}",
                                 body = "${selectedQ.question}\n$optionsText",
                                 targetUrl = null,
                                 quizId = selectedQ.id,
-                                notifId = rule.id.hashCode()
+                                quizStrategy = rule.quizStrategy,
+                                notifId = notifUniqueId
                             )
                         }
                     }
                     "NOTE" -> {
                         sendCustomScheduledNotification(
                             context = context,
-                            title = rule.label,
+                            title = "${rule.label} ($slotTime)",
                             body = rule.customMessage.ifBlank { "Hatırlatma zamanı geldi." },
                             targetUrl = null,
                             quizId = null,
-                            notifId = rule.id.hashCode()
+                            quizStrategy = null,
+                            notifId = notifUniqueId
                         )
                     }
                     else -> {
@@ -361,20 +390,22 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
                         if (topHeadline != null) {
                             sendCustomScheduledNotification(
                                 context = context,
-                                title = "${rule.label} • ${topHeadline.sourceTitle}",
+                                title = "${rule.label} ($slotTime) • ${topHeadline.sourceTitle}",
                                 body = topHeadline.title,
                                 targetUrl = topHeadline.link,
                                 quizId = null,
-                                notifId = rule.id.hashCode()
+                                quizStrategy = null,
+                                notifId = notifUniqueId
                             )
                         } else {
                             sendCustomScheduledNotification(
                                 context = context,
-                                title = rule.label,
+                                title = "${rule.label} ($slotTime)",
                                 body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
                                 targetUrl = null,
                                 quizId = null,
-                                notifId = rule.id.hashCode()
+                                quizStrategy = null,
+                                notifId = notifUniqueId
                             )
                         }
                     }
@@ -386,21 +417,20 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
     }
 }
 
-private fun pickNextSequentialQuestion(prefs: SharedPreferences, bank: List<QuizQuestionItem>): QuizQuestionItem {
-    val lastIdx = prefs.getInt("quiz_seq_index", -1)
-    val nextIdx = (lastIdx + 1) % bank.size
-    prefs.edit().putInt("quiz_seq_index", nextIdx).apply()
-    return bank[nextIdx]
-}
+private fun scheduleSingleTimeSlot(context: Context, rule: ScheduledNotificationRule, timeStr: String) {
+    val parts = timeStr.split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull() ?: return
+    val minute = parts.getOrNull(1)?.toIntOrNull() ?: return
 
-private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNotificationRule) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val requestCode = "${rule.id}_$timeStr".hashCode()
     val intent = Intent(context, ScheduledNotificationReceiver::class.java).apply {
         putExtra("rule_id", rule.id)
+        putExtra("slot_time", timeStr)
     }
     val pendingIntent = PendingIntent.getBroadcast(
         context,
-        rule.id.hashCode(),
+        requestCode,
         intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
@@ -412,8 +442,8 @@ private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNoti
 
     val now = Calendar.getInstance()
     val target = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, rule.hour)
-        set(Calendar.MINUTE, rule.minute)
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
         if (!after(now)) {
@@ -439,6 +469,12 @@ private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNoti
     }
 }
 
+private fun scheduleSingleNotificationRule(context: Context, rule: ScheduledNotificationRule) {
+    rule.times.distinct().forEach { timeStr ->
+        scheduleSingleTimeSlot(context, rule, timeStr)
+    }
+}
+
 private fun rescheduleAllNotificationRules(context: Context, rules: List<ScheduledNotificationRule>) {
     rules.forEach { scheduleSingleNotificationRule(context, it) }
 }
@@ -449,6 +485,7 @@ private fun sendCustomScheduledNotification(
     body: String,
     targetUrl: String?,
     quizId: String?,
+    quizStrategy: String?,
     notifId: Int
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -471,6 +508,7 @@ private fun sendCustomScheduledNotification(
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("open_quiz_id", quizId)
+            putExtra("open_quiz_strategy", quizStrategy ?: "RANDOM")
         }
     } else if (!targetUrl.isNullOrBlank()) {
         Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
@@ -523,6 +561,7 @@ class BreakingNewsWorker(
                 body = latest.title,
                 targetUrl = latest.link,
                 quizId = null,
+                quizStrategy = null,
                 notifId = latest.link.hashCode()
             )
         }
@@ -540,6 +579,7 @@ class MainActivity : ComponentActivity() {
             null
         }
         val initialQuizId = intent?.getStringExtra("open_quiz_id")
+        val initialQuizStrategy = intent?.getStringExtra("open_quiz_strategy")
 
         val prefs = getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
         rescheduleAllNotificationRules(this, loadScheduledNotificationRules(prefs))
@@ -569,6 +609,7 @@ class MainActivity : ComponentActivity() {
                     themeStyle = themeStyle,
                     initialSharedUrl = sharedUrl,
                     initialQuizId = initialQuizId,
+                    initialQuizStrategy = initialQuizStrategy,
                     onSelectTheme = { selected ->
                         themeStyle = selected
                         prefs.edit().putString("app_theme_style", selected.id).apply()
@@ -588,12 +629,66 @@ private fun scheduleBreakingNewsWorker(context: Context) {
     )
 }
 
+private fun buildQuizSession(
+    bank: List<QuizQuestionItem>,
+    wrongIds: Set<String>,
+    strategy: String,
+    firstQuestionId: String? = null
+): QuizSessionState? {
+    if (bank.isEmpty()) return null
+    val firstQ = if (!firstQuestionId.isNullOrBlank()) bank.firstOrNull { it.id == firstQuestionId } else null
+
+    val sessionQuestions = when (strategy) {
+        "FIVE_PER_COURSE" -> {
+            val grouped = bank.groupBy { it.subject.substringBefore(" (Ünite").trim() }
+            val picked = grouped.values.flatMap { courseList ->
+                courseList.shuffled().take(5)
+            }.shuffled().toMutableList()
+            if (firstQ != null) {
+                picked.removeAll { it.id == firstQ.id }
+                picked.add(0, firstQ)
+            }
+            picked
+        }
+        "WRONG_ONLY" -> {
+            val wrongList = bank.filter { it.id in wrongIds }.shuffled().toMutableList()
+            if (wrongList.isEmpty()) return null
+            if (firstQ != null) {
+                wrongList.removeAll { it.id == firstQ.id }
+                wrongList.add(0, firstQ)
+            }
+            wrongList
+        }
+        else -> {
+            val randomList = bank.shuffled().take(20).toMutableList()
+            if (firstQ != null) {
+                randomList.removeAll { it.id == firstQ.id }
+                randomList.add(0, firstQ)
+            }
+            randomList
+        }
+    }
+
+    if (sessionQuestions.isEmpty()) return null
+    val sessionTitle = when (strategy) {
+        "FIVE_PER_COURSE" -> "Karma Deneme (${sessionQuestions.size} Soru)"
+        "WRONG_ONLY" -> "Yanlış Tekrarı (${sessionQuestions.size} Soru)"
+        else -> "Rastgele Test (${sessionQuestions.size} Soru)"
+    }
+    return QuizSessionState(
+        title = sessionTitle,
+        questions = sessionQuestions,
+        currentIndex = 0
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaHubApp(
     themeStyle: AppThemeStyle,
     initialSharedUrl: String?,
     initialQuizId: String?,
+    initialQuizStrategy: String?,
     onSelectTheme: (AppThemeStyle) -> Unit
 ) {
     val context = LocalContext.current
@@ -625,10 +720,16 @@ fun MediaHubApp(
     var readingList by remember { mutableStateOf(loadReadingList(prefs)) }
     var scheduledRules by remember { mutableStateOf(loadScheduledNotificationRules(prefs)) }
     var quizBank by remember { mutableStateOf(loadQuizBank(prefs)) }
-    var activeQuizQuestion by remember {
+    var wrongQuestionIds by remember { mutableStateOf(loadWrongQuestionIds(prefs)) }
+    var activeQuizSession by remember {
         mutableStateOf(
             if (!initialQuizId.isNullOrBlank()) {
-                loadQuizBank(prefs).firstOrNull { it.id == initialQuizId }
+                buildQuizSession(
+                    bank = loadQuizBank(prefs),
+                    wrongIds = loadWrongQuestionIds(prefs),
+                    strategy = initialQuizStrategy ?: "RANDOM",
+                    firstQuestionId = initialQuizId
+                )
             } else {
                 null
             }
@@ -669,6 +770,16 @@ fun MediaHubApp(
         saveQuizBank(prefs, next)
     }
 
+    fun markQuestionResult(questionId: String, isCorrect: Boolean) {
+        val nextWrong = if (isCorrect) {
+            wrongQuestionIds - questionId
+        } else {
+            wrongQuestionIds + questionId
+        }
+        wrongQuestionIds = nextWrong
+        saveWrongQuestionIds(prefs, nextWrong)
+    }
+
     val quizFilePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -692,7 +803,7 @@ fun MediaHubApp(
                     updateQuizBank(merged)
                     Toast.makeText(
                         context,
-                        "${imported.size} test sorusu başarıyla yüklendi (Toplam: ${merged.size})",
+                        "${imported.size} test sorusu yüklendi (Toplam: ${merged.size})",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
@@ -869,7 +980,7 @@ fun MediaHubApp(
     }
 
     val updateAvailable = releaseInfo?.hasUpdate == true
-    val activeAlarmsCount = scheduledRules.count { it.enabled }
+    val totalDailyNotifs = scheduledRules.filter { it.enabled }.sumOf { it.times.size }
 
     Scaffold(
         containerColor = themeStyle.bg,
@@ -878,7 +989,7 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${quizBank.size} Test Sorusu • $activeAlarmsCount Alarm", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        Text("${quizBank.size} Soru • Günlük $totalDailyNotifs Bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
@@ -891,7 +1002,7 @@ fun MediaHubApp(
                         Icon(
                             Icons.Default.AccessTime,
                             contentDescription = "Bildirim & Test Programla",
-                            tint = if (activeAlarmsCount > 0) Color(0xFFF59E0B) else themeStyle.textSecondary
+                            tint = if (totalDailyNotifs > 0) Color(0xFFF59E0B) else themeStyle.textSecondary
                         )
                     }
                     IconButton(onClick = { triggerUpdateCheck() }) {
@@ -1058,7 +1169,7 @@ fun MediaHubApp(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Canlı RSS Haber & Spor Manşetleri", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("${headlines.size} canlı başlık • $activeAlarmsCount saatlik alarm kurulu", color = themeStyle.textSecondary, fontSize = 11.sp)
+                            Text("${headlines.size} canlı başlık • Günlük $totalDailyNotifs bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
                         }
                         IconButton(onClick = { showScheduleDialog = true }) {
                             Icon(Icons.Default.AccessTime, "Saat Programla", tint = Color(0xFFF59E0B))
@@ -1605,109 +1716,247 @@ fun MediaHubApp(
         }
     }
 
-    // Etkileşimli Test Çözüm Penceresi (5 şık tam destekli)
-    activeQuizQuestion?.let { q ->
-        var selectedOption by remember(q.id) { mutableIntStateOf(-1) }
-        val letters = listOf("A", "B", "C", "D", "E")
+    // Etkileşimli Test Çözüm ve Puanlama Penceresi
+    activeQuizSession?.let { session ->
+        if (session.isFinished) {
+            val total = session.questions.size.coerceAtLeast(1)
+            val score = (session.correctCount * 100) / total
+            val gradeText = when {
+                score >= 85 -> "Mükemmel! Sınava hazırsın."
+                score >= 70 -> "İyi sonuç, yanlışlara göz atman yeterli."
+                score >= 50 -> "Orta düzey, yanlış tekrarını mutlaka çöz."
+                else -> "Konu tekrarı ve yanlış çözümü önerilir."
+            }
 
-        AlertDialog(
-            onDismissRequest = { activeQuizQuestion = null },
-            containerColor = themeStyle.card,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Quiz, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(q.subject, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(q.question, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    q.options.forEachIndexed { idx, optText ->
-                        val isPicked = selectedOption == idx
-                        val isCorrect = idx == q.correctIndex
-                        val bgTint = when {
-                            selectedOption == -1 -> themeStyle.altCard
-                            isCorrect -> Color(0xFF16A34A).copy(alpha = 0.2f)
-                            isPicked && !isCorrect -> Color(0xFFEF4444).copy(alpha = 0.2f)
-                            else -> themeStyle.altCard
-                        }
-                        val borderTint = when {
-                            selectedOption == -1 -> themeStyle.border
-                            isCorrect -> Color(0xFF16A34A)
-                            isPicked && !isCorrect -> Color(0xFFEF4444)
-                            else -> themeStyle.border
-                        }
-
+            AlertDialog(
+                onDismissRequest = { activeQuizSession = null },
+                containerColor = themeStyle.card,
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.EmojiEvents, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Test Sonuç Karnesi", color = themeStyle.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(
-                            color = bgTint,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, borderTint, RoundedCornerShape(10.dp))
-                                .clickable { selectedOption = idx }
+                            color = themeStyle.altCard,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.primary, RoundedCornerShape(12.dp))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "${letters.getOrElse(idx) { "${idx + 1}" }})",
-                                    color = themeStyle.primary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(optText, color = themeStyle.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                if (selectedOption != -1 && isCorrect) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
+                                Text("Başarı Puanı", color = themeStyle.textSecondary, fontSize = 12.sp)
+                                Text("$score / 100", color = themeStyle.primary, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(gradeText, color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                color = Color(0xFF16A34A).copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${session.correctCount}", color = Color(0xFF16A34A), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("Doğru", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                }
+                            }
+                            Surface(
+                                color = Color(0xFFEF4444).copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${session.wrongCount}", color = Color(0xFFEF4444), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("Yanlış", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                }
+                            }
+                            Surface(
+                                color = themeStyle.altCard,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("$total", color = themeStyle.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("Toplam", color = themeStyle.textSecondary, fontSize = 11.sp)
                                 }
                             }
                         }
-                    }
 
-                    if (selectedOption != -1 && q.explanation.isNotBlank()) {
-                        Surface(
-                            color = themeStyle.bg,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        if (session.wrongQuestionsInSession.isNotEmpty()) {
                             Text(
-                                text = q.explanation,
-                                color = themeStyle.textSecondary,
+                                "${session.wrongQuestionsInSession.size} yanlış soru tekrar havuzuna kaydedildi.",
+                                color = Color(0xFFF59E0B),
                                 fontSize = 11.sp,
-                                modifier = Modifier.padding(8.dp)
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (quizBank.isNotEmpty()) {
-                        activeQuizQuestion = pickNextSequentialQuestion(prefs, quizBank)
+                },
+                confirmButton = {
+                    if (session.wrongQuestionsInSession.isNotEmpty()) {
+                        Button(onClick = {
+                            activeQuizSession = QuizSessionState(
+                                title = "Yanlışları Tekrar Çöz (${session.wrongQuestionsInSession.size} Soru)",
+                                questions = session.wrongQuestionsInSession.shuffled(),
+                                currentIndex = 0
+                            )
+                        }) {
+                            Text("Yanlışları Tekrar Çöz")
+                        }
                     } else {
-                        activeQuizQuestion = null
+                        Button(onClick = { activeQuizSession = null }) {
+                            Text("Tamam")
+                        }
                     }
-                }) {
-                    Text("Sonraki Soru")
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeQuizSession = null }) { Text("Kapat", color = themeStyle.textSecondary) }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { activeQuizQuestion = null }) { Text("Kapat", color = themeStyle.textSecondary) }
-            }
-        )
+            )
+        } else {
+            val q = session.questions[session.currentIndex]
+            var selectedOption by remember(session.currentIndex, q.id) { mutableIntStateOf(-1) }
+            val letters = listOf("A", "B", "C", "D", "E")
+            val isLastQuestion = session.currentIndex >= session.questions.lastIndex
+
+            AlertDialog(
+                onDismissRequest = { activeQuizSession = null },
+                containerColor = themeStyle.card,
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Quiz, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Soru ${session.currentIndex + 1}/${session.questions.size} • D:${session.correctCount} Y:${session.wrongCount}",
+                                color = themeStyle.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(q.subject, color = themeStyle.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { (session.currentIndex + 1).toFloat() / session.questions.size.toFloat() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(q.question, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        q.options.forEachIndexed { idx, optText ->
+                            val isPicked = selectedOption == idx
+                            val isCorrect = idx == q.correctIndex
+                            val bgTint = when {
+                                selectedOption == -1 -> themeStyle.altCard
+                                isCorrect -> Color(0xFF16A34A).copy(alpha = 0.2f)
+                                isPicked && !isCorrect -> Color(0xFFEF4444).copy(alpha = 0.2f)
+                                else -> themeStyle.altCard
+                            }
+                            val borderTint = when {
+                                selectedOption == -1 -> themeStyle.border
+                                isCorrect -> Color(0xFF16A34A)
+                                isPicked && !isCorrect -> Color(0xFFEF4444)
+                                else -> themeStyle.border
+                            }
+
+                            Surface(
+                                color = bgTint,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, borderTint, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (selectedOption == -1) {
+                                            selectedOption = idx
+                                            val answeredCorrect = idx == q.correctIndex
+                                            markQuestionResult(q.id, answeredCorrect)
+                                            activeQuizSession = session.copy(
+                                                correctCount = session.correctCount + if (answeredCorrect) 1 else 0,
+                                                wrongCount = session.wrongCount + if (!answeredCorrect) 1 else 0,
+                                                wrongQuestionsInSession = if (!answeredCorrect && session.wrongQuestionsInSession.none { it.id == q.id }) {
+                                                    session.wrongQuestionsInSession + q
+                                                } else {
+                                                    session.wrongQuestionsInSession
+                                                }
+                                            )
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${letters.getOrElse(idx) { "${idx + 1}" }})",
+                                        color = themeStyle.primary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(optText, color = themeStyle.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    if (selectedOption != -1 && isCorrect) {
+                                        Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedOption != -1 && q.explanation.isNotBlank()) {
+                            Surface(
+                                color = themeStyle.bg,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = q.explanation,
+                                    color = themeStyle.textSecondary,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        if (isLastQuestion) {
+                            activeQuizSession = session.copy(isFinished = true)
+                        } else {
+                            activeQuizSession = session.copy(currentIndex = session.currentIndex + 1)
+                        }
+                    }) {
+                        Text(if (isLastQuestion) "Testi Bitir & Puanı Gör" else "Sonraki Soru")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        activeQuizSession = session.copy(isFinished = true)
+                    }) {
+                        Text("Puanla", color = themeStyle.textSecondary)
+                    }
+                }
+            )
+        }
     }
 
     if (showScheduleDialog) {
-        var newRuleLabel by remember { mutableStateOf("AUZEF Test Hatırlatması") }
-        var selectedHour by remember { mutableIntStateOf(10) }
-        var selectedMinute by remember { mutableIntStateOf(0) }
+        var newRuleLabel by remember { mutableStateOf("AUZEF Günlük Tekrar") }
+        var timeSlots by remember { mutableStateOf(listOf("10:00", "14:00", "18:00", "21:30")) }
         var selectedDays by remember { mutableStateOf<List<Int>>(emptyList()) }
         var ruleMode by remember { mutableStateOf("QUIZ") } // "QUIZ", "NOTE", "RSS"
+        var quizStrategy by remember { mutableStateOf("FIVE_PER_COURSE") } // "RANDOM", "FIVE_PER_COURSE", "WRONG_ONLY"
         var selectedCat by remember { mutableStateOf("Tümü") }
         var customMsg by remember { mutableStateOf("") }
 
@@ -1736,7 +1985,7 @@ fun MediaHubApp(
         AlertDialog(
             onDismissRequest = { showScheduleDialog = false },
             containerColor = themeStyle.card,
-            title = { Text("Bildirim & Test Sorusu Programla", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            title = { Text("Çoklu Saatli Bildirim & Test Programla", color = themeStyle.textPrimary, fontSize = 15.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1757,29 +2006,89 @@ fun MediaHubApp(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                TimePickerDialog(
-                                    context,
-                                    { _, h, m ->
-                                        selectedHour = h
-                                        selectedMinute = m
+                    // Günde 1'den fazla saat/dakika ekleme alanı
+                    Surface(
+                        color = themeStyle.bg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Bildirim Saatleri (${timeSlots.size} kez/gün):", color = themeStyle.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                OutlinedButton(
+                                    onClick = {
+                                        TimePickerDialog(
+                                            context,
+                                            { _, h, m ->
+                                                val formatted = String.format(Locale.getDefault(), "%02d:%02d", h, m)
+                                                if (formatted !in timeSlots) {
+                                                    timeSlots = (timeSlots + formatted).sorted()
+                                                }
+                                            },
+                                            12,
+                                            0,
+                                            true
+                                        ).show()
                                     },
-                                    selectedHour,
-                                    selectedMinute,
-                                    true
-                                ).show()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                String.format(Locale.getDefault(), "Saat: %02d:%02d", selectedHour, selectedMinute),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Saat Ekle", fontSize = 10.sp)
+                                }
+                            }
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(timeSlots) { slot ->
+                                    Surface(
+                                        color = themeStyle.primary.copy(alpha = 0.15f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(1.dp, themeStyle.primary, RoundedCornerShape(8.dp))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(slot, color = themeStyle.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            if (timeSlots.size > 1) {
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Saati Kaldır",
+                                                    tint = themeStyle.primary,
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { timeSlots = timeSlots.filterNot { it == slot } }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { timeSlots = listOf("09:00", "11:00", "13:00", "15:00", "17:00", "19:00", "21:00") },
+                                        label = { Text("2 Saatte Bir (7x)", fontSize = 10.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { timeSlots = listOf("10:00", "14:00", "18:00", "22:00") },
+                                        label = { Text("Günde 4 Kez", fontSize = 10.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { timeSlots = listOf("09:30", "20:30") },
+                                        label = { Text("Sabah & Akşam", fontSize = 10.sp) }
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1805,8 +2114,32 @@ fun MediaHubApp(
                                 modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                             ) {
                                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Soru Havuzu: ${quizBank.size} Soru Hazır", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text("Dosyadan Seç ile tüm AUZEF JSON soru bankanızı tek dokunuşla yükleyebilirsiniz.", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    Text("Havuz: ${quizBank.size} Soru • Yanlışlar: ${wrongQuestionIds.size}", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Soru Seçim Yöntemi:", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = quizStrategy == "FIVE_PER_COURSE",
+                                                onClick = { quizStrategy = "FIVE_PER_COURSE" },
+                                                label = { Text("Her Dersten 5 Soru", fontSize = 10.sp) }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = quizStrategy == "RANDOM",
+                                                onClick = { quizStrategy = "RANDOM" },
+                                                label = { Text("Rastgele Karışık", fontSize = 10.sp) }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = quizStrategy == "WRONG_ONLY",
+                                                onClick = { quizStrategy = "WRONG_ONLY" },
+                                                label = { Text("Yanlış Tekrarı (${wrongQuestionIds.size})", fontSize = 10.sp) }
+                                            )
+                                        }
+                                    }
+
                                     Button(
                                         onClick = {
                                             quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -1829,15 +2162,18 @@ fun MediaHubApp(
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                if (quizBank.isNotEmpty()) {
+                                                val built = buildQuizSession(quizBank, wrongQuestionIds, quizStrategy)
+                                                if (built != null) {
                                                     showScheduleDialog = false
-                                                    activeQuizQuestion = pickNextSequentialQuestion(prefs, quizBank)
+                                                    activeQuizSession = built
+                                                } else {
+                                                    Toast.makeText(context, "Bu mod için uygun soru bulunamadı", Toast.LENGTH_SHORT).show()
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Şimdi Soru Çöz", fontSize = 10.sp)
+                                            Text("Şimdi Testi Başlat", fontSize = 10.sp)
                                         }
                                     }
 
@@ -1939,10 +2275,10 @@ fun MediaHubApp(
                             val rule = ScheduledNotificationRule(
                                 id = "rule_${System.currentTimeMillis()}",
                                 label = newRuleLabel.trim().ifBlank { "Medya Hub" },
-                                hour = selectedHour,
-                                minute = selectedMinute,
+                                times = timeSlots.ifEmpty { listOf("10:00") },
                                 daysOfWeek = selectedDays,
                                 mode = ruleMode,
+                                quizStrategy = quizStrategy,
                                 categoryFilter = selectedCat,
                                 customMessage = customMsg.trim(),
                                 enabled = true
@@ -1950,7 +2286,7 @@ fun MediaHubApp(
                             updateScheduledRules(listOf(rule) + scheduledRules)
                             Toast.makeText(
                                 context,
-                                String.format(Locale.getDefault(), "%02d:%02d için programlandı", selectedHour, selectedMinute),
+                                "Günde ${rule.times.size} saat için programlandı",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -1958,14 +2294,18 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Alarmı Kaydet")
+                        Text("Çoklu Saatli Alarmı Kaydet (${timeSlots.size} Saat)")
                     }
 
                     if (scheduledRules.isNotEmpty()) {
                         Text("Kurulu Alarmlar (${scheduledRules.size}):", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         scheduledRules.forEach { r ->
                             val modeTag = when (r.mode) {
-                                "QUIZ" -> "Test Sorusu"
+                                "QUIZ" -> when (r.quizStrategy) {
+                                    "FIVE_PER_COURSE" -> "Her Dersten 5 Soru"
+                                    "WRONG_ONLY" -> "Yanlış Tekrarı"
+                                    else -> "Rastgele Soru"
+                                }
                                 "NOTE" -> "Özel Not"
                                 else -> r.categoryFilter
                             }
@@ -1980,10 +2320,16 @@ fun MediaHubApp(
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            String.format(Locale.getDefault(), "%02d:%02d • %s", r.hour, r.minute, r.label),
+                                            "${r.label} (${r.times.size}x/gün)",
                                             color = themeStyle.textPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Saatler: ${r.times.joinToString(", ")}",
+                                            color = themeStyle.primary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             "${formatDaysLabel(r.daysOfWeek)} • $modeTag",
@@ -2285,7 +2631,7 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Saat / Gün Bazlı Bildirim & Testleri Yönet ($activeAlarmsCount)")
+                        Text("Çoklu Saatli Bildirim & Testleri Yönet ($totalDailyNotifs/gün)")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
@@ -2555,6 +2901,17 @@ private fun saveQuizBank(prefs: SharedPreferences, items: List<QuizQuestionItem>
     }
 }
 
+private fun loadWrongQuestionIds(prefs: SharedPreferences): Set<String> {
+    return prefs.getStringSet("wrong_quiz_question_ids", emptySet()) ?: emptySet()
+}
+
+private fun saveWrongQuestionIds(prefs: SharedPreferences, ids: Set<String>) {
+    try {
+        prefs.edit().putStringSet("wrong_quiz_question_ids", ids).apply()
+    } catch (_: Exception) {
+    }
+}
+
 private fun formatDaysLabel(days: List<Int>): String {
     if (days.isEmpty() || days.size == 7) return "Her Gün"
     val map = mapOf(
@@ -2581,13 +2938,21 @@ private fun loadScheduledNotificationRules(prefs: SharedPreferences): List<Sched
             } else {
                 emptyList()
             }
+            val timesArr = o.optJSONArray("times")
+            val timesList = if (timesArr != null && timesArr.length() > 0) {
+                List(timesArr.length()) { t -> timesArr.optString(t) }.filter { it.contains(":") }
+            } else {
+                val legacyH = o.optInt("hour", 9)
+                val legacyM = o.optInt("minute", 0)
+                listOf(String.format(Locale.getDefault(), "%02d:%02d", legacyH, legacyM))
+            }
             ScheduledNotificationRule(
                 id = o.optString("id", "rule_$i"),
                 label = o.optString("label", "Bildirim"),
-                hour = o.optInt("hour", 9),
-                minute = o.optInt("minute", 0),
+                times = timesList.ifEmpty { listOf("09:00") },
                 daysOfWeek = daysList,
-                mode = o.optString("mode", "RSS"),
+                mode = o.optString("mode", "QUIZ"),
+                quizStrategy = o.optString("quizStrategy", "FIVE_PER_COURSE"),
                 categoryFilter = o.optString("category", "Tümü"),
                 customMessage = o.optString("customMsg", ""),
                 quizQuestionId = o.optString("quizId", ""),
@@ -2605,14 +2970,16 @@ private fun saveScheduledNotificationRules(prefs: SharedPreferences, rules: List
         rules.forEach { r ->
             val daysArr = JSONArray()
             r.daysOfWeek.forEach { daysArr.put(it) }
+            val timesArr = JSONArray()
+            r.times.forEach { timesArr.put(it) }
             arr.put(
                 JSONObject().apply {
                     put("id", r.id)
                     put("label", r.label)
-                    put("hour", r.hour)
-                    put("minute", r.minute)
+                    put("times", timesArr)
                     put("days", daysArr)
                     put("mode", r.mode)
+                    put("quizStrategy", r.quizStrategy)
                     put("category", r.categoryFilter)
                     put("customMsg", r.customMessage)
                     put("quizId", r.quizQuestionId)
@@ -2927,7 +3294,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.3)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.5)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
