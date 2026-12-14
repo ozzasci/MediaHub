@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Language
@@ -85,7 +86,6 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,7 +150,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.2"
+private const val CURRENT_APP_VERSION = "2.3"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 
@@ -664,6 +664,44 @@ fun MediaHubApp(
     var newRssUrl by remember { mutableStateOf("") }
     var newNote by remember { mutableStateOf("") }
 
+    fun updateQuizBank(next: List<QuizQuestionItem>) {
+        quizBank = next
+        saveQuizBank(prefs, next)
+    }
+
+    val quizFilePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    try {
+                        val content = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: ""
+                        parseQuizBankJson(content)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                if (imported.isNotEmpty()) {
+                    val existingIds = quizBank.map { it.id }.toSet()
+                    val uniqueNew = imported.filterNot { it.id in existingIds }
+                    val merged = if (uniqueNew.isNotEmpty()) uniqueNew + quizBank else imported
+                    updateQuizBank(merged)
+                    Toast.makeText(
+                        context,
+                        "${imported.size} test sorusu başarıyla yüklendi (Toplam: ${merged.size})",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(context, "Dosyada geçerli JSON soru bulunamadı", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     fun refreshHeadlines(targetSources: List<MediaSourceItem> = sources) {
         if (isLoadingRss) return
         isLoadingRss = true
@@ -694,11 +732,6 @@ fun MediaHubApp(
     fun updateReadingList(next: List<RssHeadlineItem>) {
         readingList = next
         saveReadingList(prefs, next)
-    }
-
-    fun updateQuizBank(next: List<QuizQuestionItem>) {
-        quizBank = next
-        saveQuizBank(prefs, next)
     }
 
     fun updateScheduledRules(next: List<ScheduledNotificationRule>) {
@@ -1572,7 +1605,7 @@ fun MediaHubApp(
         }
     }
 
-    // Etkileşimli Test Çözüm Penceresi (Bildirime tıklanınca veya "Şimdi Çöz" ile açılır)
+    // Etkileşimli Test Çözüm Penceresi (5 şık tam destekli)
     activeQuizQuestion?.let { q ->
         var selectedOption by remember(q.id) { mutableIntStateOf(-1) }
         val letters = listOf("A", "B", "C", "D", "E")
@@ -1584,7 +1617,7 @@ fun MediaHubApp(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Quiz, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Test Sorusu • ${q.subject}", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(q.subject, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             text = {
@@ -1592,7 +1625,7 @@ fun MediaHubApp(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(q.question, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(q.question, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     q.options.forEachIndexed { idx, optText ->
                         val isPicked = selectedOption == idx
                         val isCorrect = idx == q.correctIndex
@@ -1628,7 +1661,7 @@ fun MediaHubApp(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text(optText, color = themeStyle.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Text(optText, color = themeStyle.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                                 if (selectedOption != -1 && isCorrect) {
                                     Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
                                 }
@@ -1643,9 +1676,9 @@ fun MediaHubApp(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Açıklama: ${q.explanation}",
+                                text = q.explanation,
                                 color = themeStyle.textSecondary,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 modifier = Modifier.padding(8.dp)
                             )
                         }
@@ -1684,6 +1717,7 @@ fun MediaHubApp(
         var optB by remember { mutableStateOf("") }
         var optC by remember { mutableStateOf("") }
         var optD by remember { mutableStateOf("") }
+        var optE by remember { mutableStateOf("") }
         var correctIdx by remember { mutableIntStateOf(0) }
         var qExplanation by remember { mutableStateOf("") }
         var bulkQuizJson by remember { mutableStateOf("") }
@@ -1772,14 +1806,26 @@ fun MediaHubApp(
                             ) {
                                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("Soru Havuzu: ${quizBank.size} Soru Hazır", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text("Programlanan saatte havuzdan sıradaki çoktan seçmeli soru bildirim olarak gelir; dokunduğunuzda şıklar açılır.", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    Text("Dosyadan Seç ile tüm AUZEF JSON soru bankanızı tek dokunuşla yükleyebilirsiniz.", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    Button(
+                                        onClick = {
+                                            quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("JSON Dosyası Seç ve Yükle", fontSize = 11.sp)
+                                    }
+
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(
                                             onClick = { showAddQuestionForm = !showAddQuestionForm },
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
-                                            Text(if (showAddQuestionForm) "Formu Gizle" else "+ Soru Ekle / JSON", fontSize = 10.sp)
+                                            Text(if (showAddQuestionForm) "Formu Gizle" else "+ Manuel Soru", fontSize = 10.sp)
                                         }
                                         OutlinedButton(
                                             onClick = {
@@ -1802,9 +1848,10 @@ fun MediaHubApp(
                                         OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("B Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                         OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("C Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                         OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("D Şıkkı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optE, onValueChange = { optE = it }, label = { Text("E Şıkkı (İsteğe Bağlı)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text("Doğru:", color = themeStyle.textSecondary, fontSize = 11.sp)
-                                            listOf("A", "B", "C", "D").forEachIndexed { i, l ->
+                                            listOf("A", "B", "C", "D", "E").forEachIndexed { i, l ->
                                                 FilterChip(selected = correctIdx == i, onClick = { correctIdx = i }, label = { Text(l, fontSize = 10.sp) })
                                             }
                                         }
@@ -1812,7 +1859,7 @@ fun MediaHubApp(
                                         Button(
                                             onClick = {
                                                 if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) {
-                                                    val opts = listOf(optA, optB, optC, optD).map { it.trim() }.filter { it.isNotBlank() }
+                                                    val opts = listOf(optA, optB, optC, optD, optE).map { it.trim() }.filter { it.isNotBlank() }
                                                     val newQ = QuizQuestionItem(
                                                         id = "q_${System.currentTimeMillis()}",
                                                         subject = qSubject.trim().ifBlank { "AUZEF" },
@@ -1827,6 +1874,7 @@ fun MediaHubApp(
                                                     optB = ""
                                                     optC = ""
                                                     optD = ""
+                                                    optE = ""
                                                     qExplanation = ""
                                                     Toast.makeText(context, "Soru havuza eklendi", Toast.LENGTH_SHORT).show()
                                                 }
@@ -1839,8 +1887,7 @@ fun MediaHubApp(
                                         OutlinedTextField(
                                             value = bulkQuizJson,
                                             onValueChange = { bulkQuizJson = it },
-                                            label = { Text("Toplu JSON Soru Aktar") },
-                                            placeholder = { Text("[{\"subject\":\"Tarih\",\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"correctIndex\":0}]", fontSize = 10.sp) },
+                                            label = { Text("Kısa JSON Metni Yapıştır") },
                                             maxLines = 3,
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -1857,7 +1904,7 @@ fun MediaHubApp(
                                             },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("JSON Soruları İçe Aktar", fontSize = 11.sp)
+                                            Text("Metinden İçe Aktar", fontSize = 11.sp)
                                         }
                                     }
                                 }
@@ -2424,6 +2471,19 @@ private fun defaultQuizQuestions(): List<QuizQuestionItem> = listOf(
     )
 )
 
+private fun formatCourseSubject(courseId: String, unit: Int): String {
+    val baseName = when (courseId.lowercase()) {
+        "gayrimuslimler_20yy" -> "20. yy. Gayrimüslimler"
+        "osmanli_1789_1908" -> "Osmanlı Tarihi (1789-1908)"
+        "osmanli_iktisat" -> "Osmanlı İktisat Tarihi"
+        "osmanli_teskilat_kultur" -> "Osmanlı Teşkilat ve Kültür"
+        "somurgecilik_tarihi" -> "Sömürgecilik Tarihi"
+        "osmanli_diplomasi" -> "Osmanlı Diplomasi Tarihi"
+        else -> courseId.replace("_", " ").replaceFirstChar { it.uppercase() }
+    }
+    return if (unit > 0) "$baseName (Ünite $unit)" else baseName
+}
+
 private fun parseQuizBankJson(raw: String): List<QuizQuestionItem> {
     return try {
         val arr = JSONArray(raw.trim())
@@ -2431,17 +2491,35 @@ private fun parseQuizBankJson(raw: String): List<QuizQuestionItem> {
             val o = arr.getJSONObject(i)
             val optsArr = o.optJSONArray("options")
             val opts = if (optsArr != null) {
-                List(optsArr.length()) { k -> optsArr.optString(k) }.filter { it.isNotBlank() }
+                List(optsArr.length()) { k -> optsArr.optString(k).trim() }.filter { it.isNotBlank() }
             } else {
                 emptyList()
             }
+
+            val rawSubject = o.optString("subject", "").trim()
+            val courseId = o.optString("courseId", "").trim()
+            val unit = o.optInt("unit", 0)
+            val finalSubject = when {
+                rawSubject.isNotBlank() -> rawSubject
+                courseId.isNotBlank() -> formatCourseSubject(courseId, unit)
+                else -> "AUZEF"
+            }
+
+            val answerText = o.optString("answer", "").trim()
+            val resolvedIndex = if (answerText.isNotBlank()) {
+                val exactMatch = opts.indexOfFirst { it.equals(answerText, ignoreCase = true) }
+                if (exactMatch >= 0) exactMatch else 0
+            } else {
+                o.optInt("correctIndex", 0).coerceIn(0, (opts.size - 1).coerceAtLeast(0))
+            }
+
             QuizQuestionItem(
                 id = o.optString("id", "q_${System.currentTimeMillis()}_$i"),
-                subject = o.optString("subject", "AUZEF"),
-                question = o.optString("question", ""),
+                subject = finalSubject,
+                question = o.optString("question", "").trim(),
                 options = opts,
-                correctIndex = o.optInt("correctIndex", 0),
-                explanation = o.optString("explanation", "")
+                correctIndex = resolvedIndex,
+                explanation = o.optString("explanation", "").trim()
             )
         }.filter { it.question.isNotBlank() && it.options.size >= 2 }
     } catch (_: Exception) {
@@ -2849,7 +2927,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.2)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.3)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
