@@ -125,6 +125,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -152,9 +153,10 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.5"
+private const val CURRENT_APP_VERSION = "2.6"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
+private const val COPYRIGHT_TEXT = "© 2026 Oğuz Bulut • Medya Hub v$CURRENT_APP_VERSION • Tüm Hakları Saklıdır."
 
 enum class AppThemeStyle(
     val id: String,
@@ -287,10 +289,10 @@ data class QuizSessionState(
 data class ScheduledNotificationRule(
     val id: String,
     val label: String,
-    val times: List<String>, // Örn: ["09:00", "13:30", "18:00", "22:15"]
+    val times: List<String>,
     val daysOfWeek: List<Int>,
-    val mode: String = "QUIZ", // "QUIZ", "NOTE", "RSS"
-    val quizStrategy: String = "FIVE_PER_COURSE", // "RANDOM", "FIVE_PER_COURSE", "WRONG_ONLY"
+    val mode: String = "QUIZ",
+    val quizStrategy: String = "FIVE_PER_COURSE",
     val categoryFilter: String = "Tümü",
     val customMessage: String = "",
     val quizQuestionId: String = "",
@@ -319,7 +321,6 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         val rule = rules.firstOrNull { it.id == ruleId } ?: return
         if (!rule.enabled) return
 
-        // Aynı saat dilimi için bir sonraki günün alarmını kur
         if (slotTime.isNotBlank()) {
             scheduleSingleTimeSlot(context, rule, slotTime)
         } else {
@@ -528,7 +529,7 @@ private fun sendCustomScheduledNotification(
     )
 
     val notification = NotificationCompat.Builder(context, BREAKING_CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -835,6 +836,21 @@ fun MediaHubApp(
         saveMediaSources(prefs, next)
     }
 
+    fun deleteSourceItem(target: MediaSourceItem) {
+        val deletedIds = (prefs.getStringSet("deleted_source_ids", emptySet()) ?: emptySet()) + target.id
+        prefs.edit().putStringSet("deleted_source_ids", deletedIds).apply()
+        updateSources(sources.filterNot { it.id == target.id })
+        Toast.makeText(context, "${target.title} silindi", Toast.LENGTH_SHORT).show()
+    }
+
+    fun restoreDefaultSources() {
+        prefs.edit().remove("deleted_source_ids").apply()
+        val restored = mergeWithDefaults(sources, emptySet())
+        updateSources(restored)
+        refreshHeadlines(restored)
+        Toast.makeText(context, "Varsayılan tüm akışlar geri yüklendi", Toast.LENGTH_SHORT).show()
+    }
+
     fun updateBroadcasts(next: List<LiveBroadcastItem>) {
         broadcasts = next
         saveLiveBroadcasts(prefs, next)
@@ -870,6 +886,8 @@ fun MediaHubApp(
         }
         pinnedTabCategories = updated
         savePinnedTabCategories(prefs, updated)
+        if (categoryFilter == cat && cat !in updated) categoryFilter = "Tümü"
+        if (rssCategoryFilter == cat && cat !in updated) rssCategoryFilter = "Tümü"
     }
 
     fun incrementOpenCount(id: String) {
@@ -975,8 +993,9 @@ fun MediaHubApp(
         categories.sortedByDescending { usageMap[it] ?: 0 }
     }
 
-    val quickCategoryTabs = remember(pinnedTabCategories, topUsedCategories) {
-        (pinnedTabCategories + topUsedCategories.take(3)).distinct().filter { it in topUsedCategories }
+    // Sadece kullanıcının raptiyeli tuttuğu sekmeler üst barda gösterilir (kaldırılanlar geri gelmez)
+    val quickCategoryTabs = remember(pinnedTabCategories, categories) {
+        pinnedTabCategories.filter { it in categories }
     }
 
     val updateAvailable = releaseInfo?.hasUpdate == true
@@ -989,7 +1008,7 @@ fun MediaHubApp(
                 title = {
                     Column {
                         Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${quizBank.size} Soru • Günlük $totalDailyNotifs Bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        Text("${sources.size} Akış • ${quizBank.size} Soru", color = themeStyle.textSecondary, fontSize = 11.sp)
                     }
                 },
                 actions = {
@@ -1156,7 +1175,8 @@ fun MediaHubApp(
                                     )
                                 },
                                 onEdit = { editingItem = item },
-                                onCopy = { copyToClipboard(item.url) }
+                                onCopy = { copyToClipboard(item.url) },
+                                onDelete = { deleteSourceItem(item) }
                             )
                         }
                     }
@@ -1604,21 +1624,22 @@ fun MediaHubApp(
                                     Text("Aç", fontSize = 11.sp)
                                 }
                                 IconButton(
-                                    onClick = {
-                                        updateSources(
-                                            if (item.id.startsWith("custom_") || item.id.startsWith("ai_")) {
-                                                sources.filterNot { it.id == item.id }
-                                            } else {
-                                                sources.map { if (it.id == item.id) it.copy(isFavorite = false) else it }
-                                            }
-                                        )
-                                    }
+                                    onClick = { deleteSourceItem(item) }
                                 ) {
-                                    Icon(Icons.Default.Delete, "Kaldır", tint = themeStyle.textSecondary)
+                                    Icon(Icons.Default.Delete, "Sil", tint = themeStyle.textSecondary)
                                 }
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = COPYRIGHT_TEXT,
+                        color = themeStyle.textSecondary,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    )
                 }
 
                 else -> Column(
@@ -1955,8 +1976,8 @@ fun MediaHubApp(
         var newRuleLabel by remember { mutableStateOf("AUZEF Günlük Tekrar") }
         var timeSlots by remember { mutableStateOf(listOf("10:00", "14:00", "18:00", "21:30")) }
         var selectedDays by remember { mutableStateOf<List<Int>>(emptyList()) }
-        var ruleMode by remember { mutableStateOf("QUIZ") } // "QUIZ", "NOTE", "RSS"
-        var quizStrategy by remember { mutableStateOf("FIVE_PER_COURSE") } // "RANDOM", "FIVE_PER_COURSE", "WRONG_ONLY"
+        var ruleMode by remember { mutableStateOf("QUIZ") }
+        var quizStrategy by remember { mutableStateOf("FIVE_PER_COURSE") }
         var selectedCat by remember { mutableStateOf("Tümü") }
         var customMsg by remember { mutableStateOf("") }
 
@@ -2006,7 +2027,6 @@ fun MediaHubApp(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Günde 1'den fazla saat/dakika ekleme alanı
                     Surface(
                         color = themeStyle.bg,
                         shape = RoundedCornerShape(10.dp),
@@ -2546,7 +2566,7 @@ fun MediaHubApp(
         AlertDialog(
             onDismissRequest = { showCategoryDialog = false },
             containerColor = themeStyle.card,
-            title = { Text("Kategorileri & Sekmeleri Yönet", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            title = { Text("Kategorileri & Üst Sekmeleri Yönet", color = themeStyle.textPrimary, fontSize = 16.sp) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2569,7 +2589,7 @@ fun MediaHubApp(
                             Text("Ekle")
                         }
                     }
-                    Text("Raptiye simgesine basarak sık kullandığınız kategorileri hızlı sekmeye ekleyin:", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    Text("Raptiye simgesini kapatarak istemediğiniz sekmeleri üst bardan kaldırabilirsiniz:", color = themeStyle.textSecondary, fontSize = 11.sp)
                     LazyColumn(modifier = Modifier.height(210.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(topUsedCategories) { cat ->
                             val isPinnedTab = cat in quickCategoryTabs
@@ -2586,7 +2606,7 @@ fun MediaHubApp(
                                 ) {
                                     Icon(
                                         Icons.Default.PushPin,
-                                        "Sekmeye Sabitle",
+                                        "Üst Sekme Aç/Kapat",
                                         tint = if (isPinnedTab) themeStyle.primary else themeStyle.textSecondary,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -2619,7 +2639,7 @@ fun MediaHubApp(
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = themeStyle.card,
-            title = { Text("Ayarlar & Bildirimler", color = themeStyle.textPrimary) },
+            title = { Text("Ayarlar & Hakkında", color = themeStyle.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
@@ -2632,6 +2652,17 @@ fun MediaHubApp(
                         Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Çoklu Saatli Bildirim & Testleri Yönet ($totalDailyNotifs/gün)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            restoreDefaultSources()
+                            showSettings = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Silinen Varsayılan Akışları Geri Yükle")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
@@ -2657,6 +2688,19 @@ fun MediaHubApp(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Surface(
+                        color = themeStyle.bg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = COPYRIGHT_TEXT,
+                            color = themeStyle.textSecondary,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -2720,7 +2764,8 @@ fun MediaHubApp(
                     } else {
                         val importedCats = parsed.map { it.category }.distinct()
                         updateCategories((categories + importedCats).distinct())
-                        updateSources(mergeWithDefaults(parsed))
+                        val deletedIds = prefs.getStringSet("deleted_source_ids", emptySet()) ?: emptySet()
+                        updateSources(mergeWithDefaults(parsed, deletedIds))
                         showBackupDialog = false
                         Toast.makeText(context, "${parsed.size} kaynak geri yüklendi", Toast.LENGTH_SHORT).show()
                     }
@@ -3051,7 +3096,7 @@ private fun CategoryDropdownBar(
                                 ) {
                                     Icon(
                                         Icons.Default.PushPin,
-                                        contentDescription = "Sekmeye Ekle",
+                                        contentDescription = "Sekmeye Ekle/Kaldır",
                                         tint = if (isPinned) themeStyle.primary else themeStyle.textSecondary,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -3078,11 +3123,20 @@ private fun CategoryDropdownBar(
                     label = { Text("Tümü", fontSize = 11.sp) }
                 )
             }
-            items(pinnedTabCategories) { cat ->
+            items(pinnedTabCategories, key = { it }) { cat ->
                 FilterChip(
                     selected = selectedCategory == cat,
                     onClick = { onSelectCategory(cat) },
-                    label = { Text(cat, fontSize = 11.sp) }
+                    label = { Text(cat, fontSize = 11.sp) },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Sekmeyi Kaldır",
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable { onTogglePinTab(cat) }
+                        )
+                    }
                 )
             }
         }
@@ -3155,7 +3209,8 @@ private fun MediaSourceCard(
     onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEdit: () -> Unit,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onDelete: () -> Unit
 ) {
     Surface(
         color = themeStyle.card,
@@ -3170,7 +3225,7 @@ private fun MediaSourceCard(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.title, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(item.title, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (item.openCount > 0) {
                             Spacer(Modifier.width(6.dp))
                             Text("• ${item.openCount}x", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -3184,26 +3239,34 @@ private fun MediaSourceCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(28.dp)) {
                     Icon(
                         Icons.Default.PushPin,
                         contentDescription = "Sabitle",
                         tint = if (item.isPinned) themeStyle.primary else themeStyle.textSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.Edit, "Düzenle", tint = themeStyle.textSecondary, modifier = Modifier.size(16.dp))
+                IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Edit, "Düzenle", tint = themeStyle.textSecondary, modifier = Modifier.size(15.dp))
                 }
-                IconButton(onClick = onCopy, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.ContentCopy, "Kopyala", tint = themeStyle.textSecondary, modifier = Modifier.size(16.dp))
+                IconButton(onClick = onCopy, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.ContentCopy, "Kopyala", tint = themeStyle.textSecondary, modifier = Modifier.size(15.dp))
                 }
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(28.dp)) {
                     Icon(
                         imageVector = if (item.isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = "Favori",
                         tint = if (item.isFavorite) Color(0xFFF59E0B) else themeStyle.textSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Akıştan Sil",
+                        tint = Color(0xFFEF4444).copy(alpha = 0.8f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -3294,7 +3357,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.5)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.6)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
@@ -3622,17 +3685,19 @@ private fun defaultMediaSources(): List<MediaSourceItem> = listOf(
     MediaSourceItem("so_6", "Telegram Web", "Sosyal", "https://web.telegram.org", "Mesajlaşma ve kanallar", "org.telegram.messenger")
 )
 
-private fun mergeWithDefaults(existing: List<MediaSourceItem>): List<MediaSourceItem> {
+private fun mergeWithDefaults(existing: List<MediaSourceItem>, deletedIds: Set<String>): List<MediaSourceItem> {
     val defaultMap = defaultMediaSources().associateBy { it.id }
-    val updatedExisting = existing.map { item ->
-        if (item.rssUrl.isBlank() && defaultMap[item.id]?.rssUrl?.isNotBlank() == true) {
-            item.copy(rssUrl = defaultMap[item.id]!!.rssUrl)
-        } else {
-            item
+    val updatedExisting = existing
+        .filterNot { it.id in deletedIds }
+        .map { item ->
+            if (item.rssUrl.isBlank() && defaultMap[item.id]?.rssUrl?.isNotBlank() == true) {
+                item.copy(rssUrl = defaultMap[item.id]!!.rssUrl)
+            } else {
+                item
+            }
         }
-    }
     val existingIds = updatedExisting.map { it.id }.toSet()
-    val missingDefaults = defaultMediaSources().filterNot { it.id in existingIds }
+    val missingDefaults = defaultMediaSources().filterNot { it.id in existingIds || it.id in deletedIds }
     return updatedExisting + missingDefaults
 }
 
@@ -3681,9 +3746,15 @@ private fun serializeMediaSources(items: List<MediaSourceItem>): String {
 }
 
 private fun loadMediaSources(prefs: SharedPreferences): List<MediaSourceItem> {
-    val raw = prefs.getString("media_sources_json", null) ?: return defaultMediaSources()
+    val deletedIds = prefs.getStringSet("deleted_source_ids", emptySet()) ?: emptySet()
+    val raw = prefs.getString("media_sources_json", null)
+        ?: return defaultMediaSources().filterNot { it.id in deletedIds }
     val parsed = parseMediaSourcesJson(raw)
-    return if (parsed.isEmpty()) defaultMediaSources() else mergeWithDefaults(parsed)
+    return if (parsed.isEmpty()) {
+        defaultMediaSources().filterNot { it.id in deletedIds }
+    } else {
+        mergeWithDefaults(parsed, deletedIds)
+    }
 }
 
 private fun saveMediaSources(prefs: SharedPreferences, items: List<MediaSourceItem>) {
