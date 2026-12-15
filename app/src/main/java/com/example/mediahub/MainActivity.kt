@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -78,6 +79,7 @@ import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.School
@@ -163,6 +165,7 @@ private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 private const val SUPPORT_WHATSAPP_WA_ME = "905309082276"
 private const val SUPPORT_WHATSAPP_DISPLAY = "0530 908 22 76"
 private const val SUPPORT_EMAIL = "ozzasci@gmail.com"
+private const val DEFAULT_GOOGLE_REVIEW_URL = "https://www.google.com/search?q=Medya+Hub+O%C4%9Fuz+Bulut+yorumlar"
 private const val COPYRIGHT_TEXT = "© 2026 Oğuz Bulut • Medya Hub v$CURRENT_APP_VERSION • Tüm Hakları Saklıdır."
 
 enum class AppThemeStyle(
@@ -769,6 +772,9 @@ fun MediaHubApp(
 
     var autoBreakingEnabled by remember { mutableStateOf(prefs.getBoolean("breaking_notifications_enabled", false)) }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var googleReviewUrl by remember {
+        mutableStateOf(prefs.getString("google_review_url", DEFAULT_GOOGLE_REVIEW_URL) ?: DEFAULT_GOOGLE_REVIEW_URL)
+    }
     var showSupportDialog by remember {
         mutableStateOf(
             initialQuizId.isNullOrBlank() &&
@@ -776,6 +782,7 @@ fun MediaHubApp(
                 !prefs.getBoolean("support_welcome_seen_v29", false)
         )
     }
+    var showTopOverflowMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -1015,6 +1022,13 @@ fun MediaHubApp(
         }
     }
 
+    fun openGoogleReviewsWithComment(comment: String, rating: Int) {
+        val fullComment = "($rating/5 ★) $comment"
+        copyToClipboard(fullComment, "Yorumunuz kopyalandı! Açılan Google sayfasında yapıştırıp yayınlayabilirsiniz.")
+        val target = googleReviewUrl.trim().ifBlank { DEFAULT_GOOGLE_REVIEW_URL }
+        openExternalUrl(target)
+    }
+
     fun triggerUpdateCheck() {
         showUpdateDialog = true
         isCheckingUpdate = true
@@ -1060,14 +1074,29 @@ fun MediaHubApp(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${sources.size} Akış • ${broadcasts.size} Yayın", color = themeStyle.textSecondary, fontSize = 11.sp)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Medya Hub v$CURRENT_APP_VERSION",
+                            color = themeStyle.textPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${sources.size} Akış • ${broadcasts.size} Yayın",
+                            color = themeStyle.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 },
                 actions = {
                     IconButton(onClick = { showSupportDialog = true }) {
-                        Icon(Icons.Default.Favorite, contentDescription = "Destek & İletişim", tint = Color(0xFFEF4444))
+                        Icon(Icons.Default.Favorite, contentDescription = "Destek & Google Yorum", tint = Color(0xFFEF4444))
                     }
                     IconButton(onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1081,24 +1110,73 @@ fun MediaHubApp(
                             tint = if (totalDailyNotifs > 0) Color(0xFFF59E0B) else themeStyle.textSecondary
                         )
                     }
-                    IconButton(onClick = { triggerUpdateCheck() }) {
-                        Icon(
-                            Icons.Default.SystemUpdate,
-                            contentDescription = "Güncelleme",
-                            tint = if (updateAvailable) Color(0xFF16A34A) else themeStyle.primary
-                        )
-                    }
-                    IconButton(onClick = { showThemeDialog = true }) {
-                        Icon(Icons.Default.Palette, contentDescription = "Arayüz Teması", tint = Color(0xFFEC4899))
-                    }
-                    IconButton(onClick = { showCategoryDialog = true }) {
-                        Icon(Icons.Default.Category, contentDescription = "Kategoriler", tint = Color(0xFF8B5CF6))
-                    }
-                    IconButton(onClick = { showBackupDialog = true }) {
-                        Icon(Icons.Default.Backup, contentDescription = "Yedekle", tint = Color(0xFF16A34A))
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = themeStyle.primary)
+                    Box {
+                        IconButton(onClick = { showTopOverflowMenu = true }) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "Diğer Seçenekler",
+                                tint = if (updateAvailable) Color(0xFF16A34A) else themeStyle.primary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showTopOverflowMenu,
+                            onDismissRequest = { showTopOverflowMenu = false },
+                            modifier = Modifier.background(themeStyle.card)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (updateAvailable) "Güncelleme Mevcut!" else "Güncelleme Kontrolü",
+                                        color = if (updateAvailable) Color(0xFF16A34A) else themeStyle.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (updateAvailable) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        null,
+                                        tint = if (updateAvailable) Color(0xFF16A34A) else themeStyle.primary
+                                    )
+                                },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    triggerUpdateCheck()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Arayüz Teması", color = themeStyle.textPrimary, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Palette, null, tint = Color(0xFFEC4899)) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    showThemeDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Kategoriler", color = themeStyle.textPrimary, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Category, null, tint = Color(0xFF8B5CF6)) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    showCategoryDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("JSON Yedekle", color = themeStyle.textPrimary, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Backup, null, tint = Color(0xFF16A34A)) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    showBackupDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Ayarlar & Hakkında", color = themeStyle.textPrimary, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Settings, null, tint = themeStyle.primary) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    showSettings = true
+                                }
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = themeStyle.bar)
@@ -1695,7 +1773,7 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Destek, Yorum & İletişim ($SUPPORT_WHATSAPP_DISPLAY)")
+                        Text("Destek, Google Yorum & İletişim")
                     }
 
                     Spacer(Modifier.height(6.dp))
@@ -1803,6 +1881,7 @@ fun MediaHubApp(
         }
     }
 
+    // Destek, Özellik Özeti, Google Yorum & İletişim Penceresi
     if (showSupportDialog) {
         var userFeedbackText by remember { mutableStateOf("") }
         var selectedRating by remember { mutableIntStateOf(5) }
@@ -1852,14 +1931,14 @@ fun MediaHubApp(
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Destek & Katkı", color = Color(0xFF16A34A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                "Medya Hub ücretsiz ve reklamsız sunulmaktadır. Uygulamayı paylaşarak, yorum bırakarak veya geliştiriciyle iletişime geçerek destek olabilirsiniz.",
+                                "Medya Hub ücretsiz ve reklamsız sunulmaktadır. Uygulamayı paylaşarak, Google yorum bırakarak veya geliştiriciyle iletişime geçerek destek olabilirsiniz.",
                                 color = themeStyle.textPrimary,
                                 fontSize = 11.sp
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
                                     onClick = {
-                                        shareText("Medya Hub v$CURRENT_APP_VERSION - Canlı TV, Radyo, RSS Haberler ve Akıllı Test Bildirimleri! https://github.com/$GITHUB_REPO/releases")
+                                        shareText("Medya Hub v$CURRENT_APP_VERSION - Canlı TV, Radyo, RSS Haberler ve Akıllı Test Bildirimleri! https://ozzasci.github.io/MediaHub/")
                                     },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
@@ -1883,7 +1962,7 @@ fun MediaHubApp(
                         }
                     }
 
-                    Text("Yorum Yap & Puan Ver:", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Yorum Yap & Google'da Yayınla:", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         (1..5).forEach { star ->
                             FilterChip(
@@ -1902,6 +1981,20 @@ fun MediaHubApp(
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Button(
+                        onClick = {
+                            val comment = userFeedbackText.trim().ifBlank { "Medya Hub uygulamasını çok beğendim, harika bir uygulama!" }
+                            openGoogleReviewsWithComment(comment, selectedRating)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA4335)),
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.RateReview, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Google Yorumlarda Yayınla (Kopyala & Aç)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
@@ -2887,12 +2980,16 @@ fun MediaHubApp(
 
     if (showSettings) {
         var tempKey by remember { mutableStateOf(apiKey) }
+        var tempReviewUrl by remember { mutableStateOf(googleReviewUrl) }
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = themeStyle.card,
             title = { Text("Ayarlar & Hakkında", color = themeStyle.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedButton(
                         onClick = {
                             showSettings = false
@@ -2902,7 +2999,7 @@ fun MediaHubApp(
                     ) {
                         Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Destek, Yorum & İletişim Bilgileri")
+                        Text("Destek, Google Yorum & İletişim")
                     }
                     OutlinedButton(
                         onClick = {
@@ -2943,6 +3040,13 @@ fun MediaHubApp(
                         )
                     }
                     OutlinedTextField(
+                        value = tempReviewUrl,
+                        onValueChange = { tempReviewUrl = it },
+                        label = { Text("Google Yorum Sayfası Linki") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
                         label = { Text("Gemini API Anahtarı") },
@@ -2968,7 +3072,11 @@ fun MediaHubApp(
             confirmButton = {
                 Button(onClick = {
                     apiKey = tempKey.trim()
-                    prefs.edit().putString("gemini_api_key", apiKey).apply()
+                    googleReviewUrl = tempReviewUrl.trim().ifBlank { DEFAULT_GOOGLE_REVIEW_URL }
+                    prefs.edit()
+                        .putString("gemini_api_key", apiKey)
+                        .putString("google_review_url", googleReviewUrl)
+                        .apply()
                     showSettings = false
                     Toast.makeText(context, "Kaydedildi", Toast.LENGTH_SHORT).show()
                 }) {
