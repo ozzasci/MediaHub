@@ -61,8 +61,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsSoccer
@@ -88,6 +91,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -153,9 +157,12 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.8"
+private const val CURRENT_APP_VERSION = "2.9"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
+private const val SUPPORT_WHATSAPP_WA_ME = "905309082276"
+private const val SUPPORT_WHATSAPP_DISPLAY = "0530 908 22 76"
+private const val SUPPORT_EMAIL = "ozzasci@gmail.com"
 private const val COPYRIGHT_TEXT = "© 2026 Oğuz Bulut • Medya Hub v$CURRENT_APP_VERSION • Tüm Hakları Saklıdır."
 
 enum class AppThemeStyle(
@@ -762,6 +769,13 @@ fun MediaHubApp(
 
     var autoBreakingEnabled by remember { mutableStateOf(prefs.getBoolean("breaking_notifications_enabled", false)) }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var showSupportDialog by remember {
+        mutableStateOf(
+            initialQuizId.isNullOrBlank() &&
+                initialSharedUrl == null &&
+                !prefs.getBoolean("support_welcome_seen_v29", false)
+        )
+    }
     var showSettings by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -982,6 +996,25 @@ fun MediaHubApp(
         }
     }
 
+    fun sendSupportWhatsApp(message: String) {
+        val waUrl = "https://wa.me/$SUPPORT_WHATSAPP_WA_ME?text=${Uri.encode(message)}"
+        openExternalUrl(waUrl)
+    }
+
+    fun sendSupportEmail(subject: String, body: String) {
+        try {
+            val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("mailto:$SUPPORT_EMAIL")
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(SUPPORT_EMAIL))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            context.startActivity(Intent.createChooser(mailIntent, "E-posta ile Gönder"))
+        } catch (_: Exception) {
+            copyToClipboard(SUPPORT_EMAIL, "E-posta kopyalandı: $SUPPORT_EMAIL")
+        }
+    }
+
     fun triggerUpdateCheck() {
         showUpdateDialog = true
         isCheckingUpdate = true
@@ -1033,6 +1066,9 @@ fun MediaHubApp(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showSupportDialog = true }) {
+                        Icon(Icons.Default.Favorite, contentDescription = "Destek & İletişim", tint = Color(0xFFEF4444))
+                    }
                     IconButton(onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1653,6 +1689,15 @@ fun MediaHubApp(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = { showSupportDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Destek, Yorum & İletişim ($SUPPORT_WHATSAPP_DISPLAY)")
+                    }
+
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = COPYRIGHT_TEXT,
@@ -1758,7 +1803,192 @@ fun MediaHubApp(
         }
     }
 
-    // Etkileşimli Test Çözüm ve Puanlama Penceresi
+    if (showSupportDialog) {
+        var userFeedbackText by remember { mutableStateOf("") }
+        var selectedRating by remember { mutableIntStateOf(5) }
+        var dontAutoShowAgain by remember {
+            mutableStateOf(prefs.getBoolean("support_welcome_seen_v29", false))
+        }
+
+        fun closeSupportDialog() {
+            prefs.edit().putBoolean("support_welcome_seen_v29", dontAutoShowAgain).apply()
+            showSupportDialog = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { closeSupportDialog() },
+            containerColor = themeStyle.card,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Medya Hub & Destek", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = themeStyle.altCard,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Uygulama Özellikleri Özeti", color = themeStyle.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("• Canlı RSS Manşetler: Haber, spor, ekonomi ve teknoloji akışları + Gemini AI özet", color = themeStyle.textPrimary, fontSize = 11.sp)
+                            Text("• Canlı TV & Radyo: Ulusal ve spor TV kanalları ile popüler radyolar tek dokunuşta", color = themeStyle.textPrimary, fontSize = 11.sp)
+                            Text("• Akıllı Bildirim & Sınav Modu: Çoklu saatlerde test sorusu, özel not ve manşet bildirimleri", color = themeStyle.textPrimary, fontSize = 11.sp)
+                            Text("• Ücretsiz & Reklamsız: JSON yedekleme ve özelleştirilebilir temalar", color = themeStyle.textPrimary, fontSize = 11.sp)
+                        }
+                    }
+
+                    Surface(
+                        color = Color(0xFF16A34A).copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF16A34A).copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Destek & Katkı", color = Color(0xFF16A34A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Medya Hub ücretsiz ve reklamsız sunulmaktadır. Uygulamayı paylaşarak, yorum bırakarak veya geliştiriciyle iletişime geçerek destek olabilirsiniz.",
+                                color = themeStyle.textPrimary,
+                                fontSize = 11.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        shareText("Medya Hub v$CURRENT_APP_VERSION - Canlı TV, Radyo, RSS Haberler ve Akıllı Test Bildirimleri! https://github.com/$GITHUB_REPO/releases")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Share, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Paylaş", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        sendSupportWhatsApp("Merhaba, Medya Hub v$CURRENT_APP_VERSION uygulaması için destek olmak istiyorum.")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Destek Ol", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Yorum Yap & Puan Ver:", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        (1..5).forEach { star ->
+                            FilterChip(
+                                selected = selectedRating == star,
+                                onClick = { selectedRating = star },
+                                label = { Text("$star ★", fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = userFeedbackText,
+                        onValueChange = { userFeedbackText = it },
+                        label = { Text("Yorumunuz veya öneriniz") },
+                        placeholder = { Text("Görüş veya kanal önerinizi yazın...", fontSize = 11.sp) },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                val comment = userFeedbackText.trim().ifBlank { "Uygulamayı beğendim, teşekkürler!" }
+                                sendSupportWhatsApp("Medya Hub v$CURRENT_APP_VERSION Yorum ($selectedRating/5 Yıldız):\n$comment")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Send, null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val comment = userFeedbackText.trim().ifBlank { "Uygulamayı beğendim, teşekkürler!" }
+                                sendSupportEmail(
+                                    "Medya Hub v$CURRENT_APP_VERSION Yorum & Destek",
+                                    "Puan: $selectedRating/5 Yıldız\n\n$comment"
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Email, null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("E-posta", fontSize = 11.sp)
+                        }
+                    }
+
+                    Surface(
+                        color = themeStyle.bg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("İletişim Bilgileri:", color = themeStyle.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { sendSupportWhatsApp("Merhaba, Medya Hub hakkında yazıyorum.") },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("WhatsApp: $SUPPORT_WHATSAPP_DISPLAY", color = Color(0xFF16A34A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "WhatsApp Kopyala",
+                                    tint = themeStyle.textSecondary,
+                                    modifier = Modifier.size(15.dp).clickable { copyToClipboard(SUPPORT_WHATSAPP_DISPLAY, "WhatsApp numarası kopyalandı") }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { sendSupportEmail("Medya Hub Destek", "Merhaba,\n\n") },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("E-posta: $SUPPORT_EMAIL", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "E-posta Kopyala",
+                                    tint = themeStyle.textSecondary,
+                                    modifier = Modifier.size(15.dp).clickable { copyToClipboard(SUPPORT_EMAIL, "E-posta adresi kopyalandı") }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Açılışta bir daha gösterme", color = themeStyle.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = dontAutoShowAgain,
+                            onCheckedChange = { dontAutoShowAgain = it }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { closeSupportDialog() }) {
+                    Text("Uygulamaya Geç")
+                }
+            }
+        )
+    }
+
     activeQuizSession?.let { session ->
         if (session.isFinished) {
             val total = session.questions.size.coerceAtLeast(1)
@@ -2666,6 +2896,17 @@ fun MediaHubApp(
                     OutlinedButton(
                         onClick = {
                             showSettings = false
+                            showSupportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Favorite, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Destek, Yorum & İletişim Bilgileri")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showSettings = false
                             showScheduleDialog = true
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -3378,7 +3619,7 @@ private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int = 5): List
         val url = URL(source.rssUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.7)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; MediaHub/2.9)")
             setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml")
             instanceFollowRedirects = true
             connectTimeout = 7000
