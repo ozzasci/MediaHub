@@ -159,7 +159,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "2.9"
+private const val CURRENT_APP_VERSION = "3.0"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
 private const val BREAKING_CHANNEL_ID = "mediahub_breaking_news"
 private const val SUPPORT_WHATSAPP_WA_ME = "905309082276"
@@ -779,7 +779,7 @@ fun MediaHubApp(
         mutableStateOf(
             initialQuizId.isNullOrBlank() &&
                 initialSharedUrl == null &&
-                !prefs.getBoolean("support_welcome_seen_v29", false)
+                !prefs.getBoolean("support_welcome_seen_v30", false)
         )
     }
     var showTopOverflowMenu by remember { mutableStateOf(false) }
@@ -1886,11 +1886,11 @@ fun MediaHubApp(
         var userFeedbackText by remember { mutableStateOf("") }
         var selectedRating by remember { mutableIntStateOf(5) }
         var dontAutoShowAgain by remember {
-            mutableStateOf(prefs.getBoolean("support_welcome_seen_v29", false))
+            mutableStateOf(prefs.getBoolean("support_welcome_seen_v30", false))
         }
 
         fun closeSupportDialog() {
-            prefs.edit().putBoolean("support_welcome_seen_v29", dontAutoShowAgain).apply()
+            prefs.edit().putBoolean("support_welcome_seen_v30", dontAutoShowAgain).apply()
             showSupportDialog = false
         }
 
