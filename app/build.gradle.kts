@@ -8,12 +8,12 @@ android {
     namespace = "com.example.mediahub"
     compileSdk = 35
 
- defaultConfig {
+defaultConfig {
         applicationId = "com.example.mediahub"
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.8"
+        versionCode = 20
+        versionName = "2.9"
     }
     signingConfigs {
         create("release") {
