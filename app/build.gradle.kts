@@ -12,10 +12,9 @@ android {
         applicationId = "com.example.mediahub"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.7"
+        versionCode = 19
+        versionName = "2.8"
     }
-
     signingConfigs {
         create("release") {
             val keystoreFile = file("release.jks")
