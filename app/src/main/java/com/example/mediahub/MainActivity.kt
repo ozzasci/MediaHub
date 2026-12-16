@@ -1254,7 +1254,7 @@ private fun saveLiveBroadcasts(prefs: SharedPreferences, items: List<LiveBroadca
 private fun loadReadingList(prefs: SharedPreferences): List<RssHeadlineItem> = emptyList()
 private fun saveReadingList(prefs: SharedPreferences, items: List<RssHeadlineItem>) {}
 private fun normalizeUrl(raw: String): String { val t = raw.trim(); return if (t.startsWith("http")) t else "https://$t" }
-private fun extractFirstUrl(text: String): String? = Regex("https?://[^\s]+").find(text)?.value
+private fun extractFirstUrl(text: String): String? = Regex("""https?://\S+""").find(text)?.value
 private suspend fun fetchAllRssHeadlines(sources: List<MediaSourceItem>): List<RssHeadlineItem> = emptyList()
 private suspend fun checkLatestGithubRelease(repo: String, currentVersion: String): AppReleaseInfo? = null
 private suspend fun summarizeHeadlineWithGemini(apiKey: String, headline: RssHeadlineItem): String = ""
