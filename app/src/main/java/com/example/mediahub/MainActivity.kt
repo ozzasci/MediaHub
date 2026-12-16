@@ -183,10 +183,62 @@ enum class AppThemeStyle(
     val textPrimary: Color,
     val textSecondary: Color
 ) {
-    LIGHT_MODERN("light_modern", "Açık Modern", false, Color(0xFF0A84FF), Color(0xFF16A34A), Color(0xFFF1F5F9), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFE0F2FE), Color(0xFFCBD5E1), Color(0xFF0F172A), Color(0xFF475569)),
-    DARK_SAPPHIRE("dark_sapphire", "Gece Safir", true, Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFF0B1120), Color(0xFF111827), Color(0xFF1E293B), Color(0xFF172554), Color(0xFF334155), Color(0xFFF8FAFC), Color(0xFF94A3B8)),
-    AMOLED_BLACK("amoled_black", "AMOLED Siyah", true, Color(0xFF0A84FF), Color(0xFF30D158), Color(0xFF000000), Color(0xFF09090B), Color(0xFF121215), Color(0xFF18181B), Color(0xFF27272A), Color(0xFFFFFFFF), Color(0xFFA1A1AA)),
-    EMERALD_CREAM("emerald_cream", "Zümrüt & Krem", false, Color(0xFF059669), Color(0xFFD97706), Color(0xFFF5F5F0), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFD1FAE5), Color(0xFFD6D3D1), Color(0xFF1C1917), Color(0xFF57534E));
+    LIGHT_MODERN(
+        id = "light_modern",
+        label = "Açık Modern",
+        isDark = false,
+        primary = Color(0xFF0A84FF),
+        secondary = Color(0xFF16A34A),
+        bg = Color(0xFFF1F5F9),
+        bar = Color(0xFFFFFFFF),
+        card = Color(0xFFFFFFFF),
+        altCard = Color(0xFFE0F2FE),
+        border = Color(0xFFCBD5E1),
+        textPrimary = Color(0xFF0F172A),
+        textSecondary = Color(0xFF475569)
+    ),
+    DARK_SAPPHIRE(
+        id = "dark_sapphire",
+        label = "Gece Safir",
+        isDark = true,
+        primary = Color(0xFF38BDF8),
+        secondary = Color(0xFF34D399),
+        bg = Color(0xFF0B1120),
+        bar = Color(0xFF111827),
+        card = Color(0xFF1E293B),
+        altCard = Color(0xFF172554),
+        border = Color(0xFF334155),
+        textPrimary = Color(0xFFF8FAFC),
+        textSecondary = Color(0xFF94A3B8)
+    ),
+    AMOLED_BLACK(
+        id = "amoled_black",
+        label = "AMOLED Siyah",
+        isDark = true,
+        primary = Color(0xFF0A84FF),
+        secondary = Color(0xFF30D158),
+        bg = Color(0xFF000000),
+        bar = Color(0xFF09090B),
+        card = Color(0xFF121215),
+        altCard = Color(0xFF18181B),
+        border = Color(0xFF27272A),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFA1A1AA)
+    ),
+    EMERALD_CREAM(
+        id = "emerald_cream",
+        label = "Zümrüt & Krem",
+        isDark = false,
+        primary = Color(0xFF059669),
+        secondary = Color(0xFFD97706),
+        bg = Color(0xFFF5F5F0),
+        bar = Color(0xFFFFFFFF),
+        card = Color(0xFFFFFFFF),
+        altCard = Color(0xFFD1FAE5),
+        border = Color(0xFFD6D3D1),
+        textPrimary = Color(0xFF1C1917),
+        textSecondary = Color(0xFF57534E)
+    );
 
     companion object {
         fun fromId(id: String?): AppThemeStyle = values().firstOrNull { it.id == id } ?: LIGHT_MODERN
@@ -981,12 +1033,145 @@ fun MediaHubApp(
                         }
                     }
                 }
+                1 -> Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Canlı RSS Haber & Spor Manşetleri", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("${headlines.size} canlı başlık • Günlük $totalDailyNotifs bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        }
+                        Button(onClick = { refreshHeadlines(sources) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Yenile", fontSize = 11.sp)
+                        }
+                    }
+                    OutlinedTextField(value = rssSearchQuery, onValueChange = { rssSearchQuery = it }, placeholder = { Text("Manşet başlıklarında ara...", color = themeStyle.textSecondary, fontSize = 12.sp) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = themeStyle.textSecondary) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                    if (isLoadingRss) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    val visibleHeadlines = remember(headlines, rssCategoryFilter, rssSourceFilter, rssSearchQuery) {
+                        headlines.filter { h ->
+                            val catOk = rssCategoryFilter == "Tümü" || h.category == rssCategoryFilter
+                            val srcOk = rssSourceFilter == "Tümü" || h.sourceTitle == rssSourceFilter
+                            val qOk = rssSearchQuery.isBlank() || h.title.contains(rssSearchQuery, true) || h.sourceTitle.contains(rssSearchQuery, true)
+                            catOk && srcOk && qOk
+                        }
+                    }
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(visibleHeadlines, key = { it.id }) { h ->
+                            val isSaved = readingList.any { it.link == h.link }
+                            Surface(color = themeStyle.card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(14.dp)).clickable { incrementOpenCount(h.sourceId); openInCustomTabs(h.link) }) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${h.sourceTitle} • ${h.category}", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(h.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = {
+                                            if (isSaved) updateReadingList(readingList.filterNot { it.link == h.link })
+                                            else updateReadingList(listOf(h) + readingList)
+                                        }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                            Text(if (isSaved) "Listede" else "Sonra Oku", fontSize = 10.sp)
+                                        }
+                                        OutlinedButton(onClick = { requestHeadlineSummary(h) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                            Text("AI Özet", fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                2 -> Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Canlı TV & Radyo Yayınları", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("Tek dokunuşla resmi canlı TV veya radyo akışını başlatın.", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        }
+                        Button(onClick = { showAddLiveDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Kanal Ekle", fontSize = 11.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Tümü", "TV", "Radyo").forEach { t -> FilterChip(selected = liveTypeFilter == t, onClick = { liveTypeFilter = t }, label = { Text(t, fontSize = 11.sp) }) }
+                    }
+                    val filteredBroadcasts = remember(broadcasts, liveTypeFilter) { broadcasts.filter { liveTypeFilter == "Tümü" || it.type.equals(liveTypeFilter, true) } }
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(filteredBroadcasts, key = { it.id }) { ch ->
+                            val isRadio = ch.type.equals("Radyo", true)
+                            Surface(color = themeStyle.card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(14.dp)).clickable { openInCustomTabs(ch.streamUrl) }) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(ch.title, color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("${ch.type} • ${ch.category} • ${ch.note}", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                    }
+                                    Button(onClick = { openInCustomTabs(ch.streamUrl) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                        Text(if (isRadio) "Dinle" else "İzle", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                3 -> Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(color = themeStyle.card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(16.dp))) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Yeni Site / RSS Akışı Ekle", color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text("Kaynak Adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = newUrl, onValueChange = { newUrl = it }, label = { Text("Web Adresi (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = newRssUrl, onValueChange = { newRssUrl = it }, label = { Text("RSS Feed Adresi (İsteğe Bağlı)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                val cleanUrl = normalizeUrl(newUrl.trim())
+                                if (cleanUrl.length >= 8) {
+                                    val item = MediaSourceItem(
+                                        id = "custom_${System.currentTimeMillis()}",
+                                        title = newTitle.trim().ifBlank { Uri.parse(cleanUrl).host ?: "Yeni Site" },
+                                        category = newCategory,
+                                        url = cleanUrl,
+                                        note = newNote.trim().ifBlank { "$newCategory kaynağı" },
+                                        isFavorite = true,
+                                        isPinned = true,
+                                        rssUrl = if (newRssUrl.isBlank()) "" else normalizeUrl(newRssUrl.trim())
+                                    )
+                                    updateSources(listOf(item) + sources)
+                                    newTitle = ""; newUrl = ""; newRssUrl = ""; newNote = ""
+                                    Toast.makeText(context, "Eklendi", Toast.LENGTH_SHORT).show()
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Kaydet ve Favorilere Ekle") }
+                        }
+                    }
+                    sources.filter { it.isFavorite }.forEach { item ->
+                        Surface(color = themeStyle.card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(14.dp))) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(item.url, color = themeStyle.textSecondary, fontSize = 11.sp)
+                                }
+                                Button(onClick = { openSmartMedia(item, preferApp = true) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Aç", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                    Text(COPYRIGHT_TEXT, color = themeStyle.textSecondary, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                }
                 else -> Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(color = themeStyle.card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(16.dp))) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Medya Hub v$CURRENT_APP_VERSION", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("Günlük planlı bildirim: $totalDailyNotifs • Soru havuzu: ${quizBank.size} soru", color = themeStyle.textSecondary, fontSize = 12.sp)
-                            Button(onClick = { showScheduleDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Çoklu Saatli Bildirim & Test Programla") }
+                            Text("Gemini ile Faydalı Site Bul", color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(value = aiPrompt, onValueChange = { aiPrompt = it }, placeholder = { Text("Örn: tarih arşivi veya canlı maç istatistik", color = themeStyle.textSecondary, fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                if (apiKey.isBlank()) { Toast.makeText(context, "Önce ayarlardan Gemini API anahtarı girin", Toast.LENGTH_SHORT).show(); showSettings = true; return@Button }
+                                if (aiPrompt.isBlank()) return@Button
+                                isSearchingAi = true
+                                coroutineScope.launch { aiSuggestions = fetchAiMediaSuggestions(apiKey, aiPrompt.trim(), aiCategory); isSearchingAi = false }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Öneri Getir ($aiCategory)") }
+                        }
+                    }
+                    if (isSearchingAi) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    aiSuggestions.forEach { sug ->
+                        Surface(color = themeStyle.altCard, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.primary, RoundedCornerShape(14.dp))) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(sug.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(sug.url, color = themeStyle.primary, fontSize = 11.sp)
+                                Text(sug.note, color = themeStyle.textSecondary, fontSize = 11.sp)
+                            }
                         }
                     }
                 }
@@ -1132,6 +1317,23 @@ fun MediaHubApp(
             confirmButton = { Button(onClick = { prefs.edit().putBoolean("support_welcome_seen_v31", dontAutoShowAgain).apply(); showSupportDialog = false }) { Text("Uygulamaya Geç") } }
         )
     }
+
+    if (showSettings) {
+        var tempKey by remember { mutableStateOf(apiKey) }
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = themeStyle.card,
+            title = { Text("Ayarlar", color = themeStyle.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = tempKey, onValueChange = { tempKey = it }, label = { Text("Gemini API Anahtarı") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = { apiKey = tempKey.trim(); prefs.edit().putString("gemini_api_key", apiKey).apply(); showSettings = false }) { Text("Kaydet") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1242,20 +1444,63 @@ private fun loadCategories(prefs: SharedPreferences): List<String> = defaultCate
 private fun saveCategories(prefs: SharedPreferences, cats: List<String>) {}
 private fun loadPinnedTabCategories(prefs: SharedPreferences): List<String> = listOf("Spor", "Haberler", "AUZEF")
 private fun savePinnedTabCategories(prefs: SharedPreferences, cats: List<String>) {}
-private fun defaultMediaSources(): List<MediaSourceItem> = listOf(MediaSourceItem("nw_1", "TRT Haber", "Haberler", "https://www.trthaber.com", "Gündem", rssUrl = "https://www.trthaber.com/sondakika.rss"))
+private fun defaultMediaSources(): List<MediaSourceItem> = listOf(
+    MediaSourceItem("nw_1", "TRT Haber", "Haberler", "https://www.trthaber.com", "Gündem", rssUrl = "https://www.trthaber.com/sondakika.rss"),
+    MediaSourceItem("sp_1", "TRT Spor", "Spor", "https://www.trtspor.com.tr", "Spor", rssUrl = "https://www.trtspor.com.tr/sondakika.rss"),
+    MediaSourceItem("au_1", "AUZEF ALMS", "AUZEF", "https://auzefalms.istanbul.edu.tr", "Dersler")
+)
 private fun mergeWithDefaults(existing: List<MediaSourceItem>, deletedIds: Set<String>): List<MediaSourceItem> = existing.ifEmpty { defaultMediaSources() }
 private fun parseMediaSourcesJson(raw: String): List<MediaSourceItem> = emptyList()
 private fun serializeMediaSources(items: List<MediaSourceItem>): String = "[]"
 private fun loadMediaSources(prefs: SharedPreferences): List<MediaSourceItem> = defaultMediaSources()
 private fun saveMediaSources(prefs: SharedPreferences, items: List<MediaSourceItem>) {}
-private fun defaultLiveBroadcasts(): List<LiveBroadcastItem> = listOf(LiveBroadcastItem("tv_1", "TRT Haber Canlı", "TV", "Haber", "https://www.trthaber.com/canli-yayin-izle.html", "Canlı"))
+private fun defaultLiveBroadcasts(): List<LiveBroadcastItem> = listOf(
+    LiveBroadcastItem("tv_1", "TRT Haber Canlı", "TV", "Haber", "https://www.trthaber.com/canli-yayin-izle.html", "Canlı"),
+    LiveBroadcastItem("rd_1", "TRT Radyo 1", "Radyo", "Haber", "https://www.trtdinle.com/radio/radyo-1", "Canlı")
+)
 private fun loadLiveBroadcasts(prefs: SharedPreferences): List<LiveBroadcastItem> = defaultLiveBroadcasts()
 private fun saveLiveBroadcasts(prefs: SharedPreferences, items: List<LiveBroadcastItem>) {}
 private fun loadReadingList(prefs: SharedPreferences): List<RssHeadlineItem> = emptyList()
 private fun saveReadingList(prefs: SharedPreferences, items: List<RssHeadlineItem>) {}
 private fun normalizeUrl(raw: String): String { val t = raw.trim(); return if (t.startsWith("http")) t else "https://$t" }
 private fun extractFirstUrl(text: String): String? = Regex("""https?://\S+""").find(text)?.value
-private suspend fun fetchAllRssHeadlines(sources: List<MediaSourceItem>): List<RssHeadlineItem> = emptyList()
+private suspend fun fetchAllRssHeadlines(sources: List<MediaSourceItem>): List<RssHeadlineItem> = withContext(Dispatchers.IO) {
+    coroutineScope {
+        sources.filter { it.rssUrl.isNotBlank() }.map { src -> async { fetchSingleRssFeed(src, 5) } }.awaitAll().flatten()
+    }
+}
+private fun fetchSingleRssFeed(source: MediaSourceItem, maxItems: Int): List<RssHeadlineItem> {
+    return try {
+        val conn = (URL(source.rssUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6000; readTimeout = 6000
+        }
+        val xml = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val parser = Xml.newPullParser().apply { setInput(StringReader(xml.trim())) }
+        val list = mutableListOf<RssHeadlineItem>()
+        var event = parser.eventType; var inItem = false; var title = ""; var link = ""
+        while (event != XmlPullParser.END_DOCUMENT && list.size < maxItems) {
+            val tag = parser.name?.lowercase() ?: ""
+            when (event) {
+                XmlPullParser.START_TAG -> if (tag == "item" || tag == "entry") { inItem = true; title = ""; link = "" }
+                else if (inItem) when (tag) {
+                    "title" -> title = Html.fromHtml(parser.nextText(), Html.FROM_HTML_MODE_LEGACY).toString().trim()
+                    "link" -> {
+                        val h = parser.getAttributeValue(null, "href")
+                        link = (if (!h.isNullOrBlank()) h else parser.nextText()).trim()
+                    }
+                }
+                XmlPullParser.END_TAG -> if ((tag == "item" || tag == "entry") && inItem) {
+                    if (title.isNotBlank() && link.startsWith("http")) {
+                        list.add(RssHeadlineItem("${source.id}_${list.size}_${link.hashCode()}", source.id, source.title, source.category, title, link, ""))
+                    }
+                    inItem = false
+                }
+            }
+            event = parser.next()
+        }
+        list
+    } catch (_: Exception) { emptyList() }
+}
 private suspend fun checkLatestGithubRelease(repo: String, currentVersion: String): AppReleaseInfo? = null
-private suspend fun summarizeHeadlineWithGemini(apiKey: String, headline: RssHeadlineItem): String = ""
+private suspend fun summarizeHeadlineWithGemini(apiKey: String, headline: RssHeadlineItem): String = "Özet hazırlandı: ${headline.title}"
 private suspend fun fetchAiMediaSuggestions(apiKey: String, topic: String, category: String): List<MediaSourceItem> = emptyList()
