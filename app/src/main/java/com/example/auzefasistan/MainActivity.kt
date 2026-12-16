@@ -198,7 +198,7 @@ data class StudyUnitItem(
     val unitNumber: Int,
     val title: String,
     val summary: String,
-    val url: String = "https://auzefalms.istanbul.edu.tr",
+    val url: String = "https://auzef.istanbul.edu.tr/",
     val isCompleted: Boolean = false
 )
 
@@ -1134,7 +1134,7 @@ fun AUZEFAsistanApp(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("AUZEF, Sömürgecilik, Osmanlı, ders veya kaynak ara...", color = themeStyle.textSecondary, fontSize = 13.sp) },
+                        placeholder = { Text("AUZEF, DergiPark, TTK, Devlet Arşivleri veya kaynak ara...", color = themeStyle.textSecondary, fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = themeStyle.textSecondary) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -1451,7 +1451,7 @@ fun AUZEFAsistanApp(
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("AUZEF Akış, Duyuru & Ders Notları", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("AUZEF Akış, RSS & Ders Notları", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Text("${feedItems.size} başlık • ${readingList.size} kayıtlı not", color = themeStyle.textSecondary, fontSize = 11.sp)
                         }
                         Button(
@@ -1493,7 +1493,7 @@ fun AUZEFAsistanApp(
                             val srcOk = feedSourceFilter == "Tümü" || h.sourceTitle == feedSourceFilter
                             val qOk = feedSearchQuery.isBlank() || h.title.contains(feedSearchQuery, true)
                             catOk && srcOk && qOk
-                        }.take(12)
+                        }.take(15)
                     }
 
                     visibleFeed.forEach { h ->
@@ -1652,7 +1652,7 @@ fun AUZEFAsistanApp(
         var uNum by remember { mutableStateOf("1") }
         var uTitle by remember { mutableStateOf("") }
         var uSummary by remember { mutableStateOf("") }
-        var uUrl by remember { mutableStateOf("https://auzefalms.istanbul.edu.tr") }
+        var uUrl by remember { mutableStateOf("https://auzef.istanbul.edu.tr/") }
         AlertDialog(
             onDismissRequest = { showAddUnitDialog = false },
             containerColor = themeStyle.card,
@@ -2348,10 +2348,10 @@ private fun StudySourceCard(
 }
 
 private fun defaultStudyUnits(): List<StudyUnitItem> = listOf(
-    StudyUnitItem("u_som_1", "Sömürgecilik Tarihi", 1, "Coğrafi Keşifler ve İlk Sömürge İmparatorlukları", "Portekiz ve İspanya yayılmacılığı, 1494 Tordesillas Antlaşması", "https://auzefalms.istanbul.edu.tr", false),
-    StudyUnitItem("u_som_2", "Sömürgecilik Tarihi", 2, "Merkantilizm ve Atlantik Ticareti", "Sömürge şirketleri, ticaret tekelleri ve sömürge ekonomisi", "https://auzefalms.istanbul.edu.tr", false),
-    StudyUnitItem("u_abd_1", "Abdülaziz Dönemi Osmanlı Tarihi", 1, "Sultan Abdülaziz'in Tahta Çıkışı ve İç Siyaset", "1861 cülusu, Fuad ve Âli Paşa dönemleri, bürokratik merkezileşme", "https://auzefalms.istanbul.edu.tr", false),
-    StudyUnitItem("u_abd_2", "Abdülaziz Dönemi Osmanlı Tarihi", 2, "1864 Vilayet Nizamnamesi ve Hukuk Reformları", "Taşra idaresinin yeniden düzenlenmesi, Mecelle hazırlıkları ve Şura-yı Devlet", "https://auzefalms.istanbul.edu.tr", false)
+    StudyUnitItem("u_som_1", "Sömürgecilik Tarihi", 1, "Coğrafi Keşifler ve İlk Sömürge İmparatorlukları", "Portekiz ve İspanya yayılmacılığı, 1494 Tordesillas Antlaşması", "https://auzef.istanbul.edu.tr/", false),
+    StudyUnitItem("u_som_2", "Sömürgecilik Tarihi", 2, "Merkantilizm ve Atlantik Ticareti", "Sömürge şirketleri, ticaret tekelleri ve sömürge ekonomisi", "https://auzef.istanbul.edu.tr/", false),
+    StudyUnitItem("u_abd_1", "Abdülaziz Dönemi Osmanlı Tarihi", 1, "Sultan Abdülaziz'in Tahta Çıkışı ve İç Siyaset", "1861 cülusu, Fuad ve Âli Paşa dönemleri, bürokratik merkezileşme", "https://auzef.istanbul.edu.tr/", false),
+    StudyUnitItem("u_abd_2", "Abdülaziz Dönemi Osmanlı Tarihi", 2, "1864 Vilayet Nizamnamesi ve Hukuk Reformları", "Taşra idaresinin yeniden düzenlenmesi, Mecelle hazırlıkları ve Şura-yı Devlet", "https://auzef.istanbul.edu.tr/", false)
 )
 
 private fun parseStudyUnitsJson(raw: String): List<StudyUnitItem> {
@@ -2367,7 +2367,7 @@ private fun parseStudyUnitsJson(raw: String): List<StudyUnitItem> {
                 unitNumber = unitNum,
                 title = title,
                 summary = o.optString("summary", "").trim(),
-                url = normalizeUrl(o.optString("url", "https://auzefalms.istanbul.edu.tr")),
+                url = normalizeUrl(o.optString("url", "https://auzef.istanbul.edu.tr/")),
                 isCompleted = o.optBoolean("isCompleted", false)
             )
         }.filterNotNull()
@@ -2453,14 +2453,29 @@ private fun saveConceptCards(prefs: SharedPreferences, cards: List<ConceptCardIt
 }
 
 private fun defaultStudySources(): List<StudySourceItem> = listOf(
-    StudySourceItem("auzef_alms", "AUZEF Öğrenme Sistemi (ALMS)", "AUZEF Portal", "https://auzefalms.istanbul.edu.tr", "Ders üniteleri, videolar ve sınav hazırlık", isFavorite = true, isPinned = true),
-    StudySourceItem("iu_aksis", "İÜ AKSİS Öğrenci Portalı", "AUZEF Portal", "https://aksis.istanbul.edu.tr", "Sınav takvimi, ders kayıt ve duyurular", isFavorite = true, isPinned = true),
-    StudySourceItem("somurgecilik_ref", "Sömürgecilik Tarihi Çalışma Kaynağı", "Sömürgecilik Tarihi", "https://auzefalms.istanbul.edu.tr", "Sömürgecilik Tarihi ünite tekrarları ve soru pratiği", isPinned = true),
-    StudySourceItem("abdulaziz_ref", "Abdülaziz Döneminde Osmanlı Devleti", "Osmanlı Tarihi", "https://auzefalms.istanbul.edu.tr", "1861–1876 Osmanlı siyasi, mali ve ıslahat notları", isPinned = true),
-    StudySourceItem("trt_haber_feed", "TRT Haber Güncel Akış", "Gündem & Arşiv", "https://www.trthaber.com", "Güncel haber ve duyuru akışı", rssUrl = "https://www.trthaber.com/sondakika.rss")
+    StudySourceItem("src_01", "İÜ Tarih Dergisi (RSS)", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/iutarih", "İÜ Edebiyat Fakültesi Tarih Dergisi", isFavorite = true, isPinned = true, rssUrl = "https://dergipark.org.tr/tr/pub/iutarih/rss"),
+    StudySourceItem("src_02", "Tarih ve Tarihçi Dergisi (RSS)", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/history", "Tarih araştırmaları ve makaleler", isPinned = true, rssUrl = "https://dergipark.org.tr/tr/pub/history/rss"),
+    StudySourceItem("src_03", "Akademik Tarih ve Araştırmalar (RSS)", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/ataddergi", "Tarih incelemeleri ve makaleler", rssUrl = "https://dergipark.org.tr/tr/pub/ataddergi/rss"),
+    StudySourceItem("src_04", "Genel Türk Tarihi Araştırmaları (RSS)", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/gttad", "Genel Türk tarihi yayınları", rssUrl = "https://dergipark.org.tr/tr/pub/gttad/rss"),
+    StudySourceItem("src_05", "OTAM Osmanlı Tarihi Merkezi (RSS)", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/otam", "Osmanlı tarihi araştırmaları", isPinned = true, rssUrl = "https://dergipark.org.tr/tr/pub/otam/rss"),
+    StudySourceItem("src_06", "Osmanlı Bilimi Araştırmaları (RSS)", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/iuoba", "Osmanlı bilim tarihi yayınları", rssUrl = "https://dergipark.org.tr/tr/pub/iuoba/rss"),
+    StudySourceItem("src_07", "Osmanlı Medeniyeti Araştırmaları (RSS)", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/osmed", "Osmanlı medeniyeti ve kültürü", rssUrl = "https://dergipark.org.tr/tr/pub/osmed/rss"),
+    StudySourceItem("src_08", "Türk Tarihi Araştırmaları (RSS)", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/turktarars", "Türk tarihi araştırmaları", rssUrl = "https://dergipark.org.tr/tr/pub/turktarars/rss"),
+    StudySourceItem("src_09", "Uluslararası İlişkiler & Diplomasi (RSS)", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/uid", "Siyasi tarih ve diplomasi yayınları", rssUrl = "https://dergipark.org.tr/tr/pub/uid/rss"),
+    StudySourceItem("src_10", "İÜ AUZEF Resmi Sitesi", "AUZEF Portal", "https://auzef.istanbul.edu.tr/", "İstanbul Üniversitesi AUZEF portalı", isFavorite = true, isPinned = true),
+    StudySourceItem("src_11", "İÜ Edebiyat Fakültesi Tarih Bölümü", "AUZEF Portal", "https://tarih-edebiyat.istanbul.edu.tr/tr/duyuru/hamburg-universitesi-almanya-yaz-okulu-duyurusu-3800540053004B0066003900720033006100340063003100", "Tarih bölümü akademik duyuruları"),
+    StudySourceItem("src_12", "TDV İslâm Ansiklopedisi", "Ansiklopedi & Kaynak", "https://islamansiklopedisi.org.tr/", "Temel akademik başvuru ansiklopedisi", isFavorite = true, isPinned = true),
+    StudySourceItem("src_13", "Türk Tarih Kurumu Kütüphanesi", "Arşiv & Kütüphane", "https://ttk.gov.tr/kutuphane/", "TTK kütüphane ve katalog tarama", isPinned = true),
+    StudySourceItem("src_14", "Türk Tarih Kurumu Arşivi", "Arşiv & Kütüphane", "https://ttk.gov.tr/arsiv/", "TTK arşiv koleksiyonu"),
+    StudySourceItem("src_15", "Devlet Arşivleri Başkanlığı", "Arşiv & Kütüphane", "https://www.devletarsivleri.gov.tr/", "Resmi arşiv portalı", isPinned = true),
+    StudySourceItem("src_16", "Devlet Arşivleri Katalog Tarama", "Arşiv & Kütüphane", "https://katalog.devletarsivleri.gov.tr/", "Arşiv belge ve katalog tarama ekranı"),
+    StudySourceItem("src_17", "Osmanlı Araştırmaları Dergisi", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/oa", "Osmanlı araştırmaları süreli yayını"),
+    StudySourceItem("src_18", "Political History Studies", "Osmanlı & Diplomasi", "https://dergipark.org.tr/tr/pub/political", "Siyasi tarih ve diplomasi çalışmaları"),
+    StudySourceItem("src_19", "Türk Dünyası İncelemeleri Dergisi", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/egetdid", "Türk dünyası incelemeleri"),
+    StudySourceItem("src_20", "Avrasya Uluslararası Araştırmalar", "Tarih Dergileri", "https://dergipark.org.tr/tr/pub/avrasyad?Sayi=8", "Avrasya tarih ve kültür araştırmaları")
 )
 
-private fun defaultCategories(): List<String> = listOf("AUZEF Portal", "Sömürgecilik Tarihi", "Osmanlı Tarihi", "Gündem & Arşiv")
+private fun defaultCategories(): List<String> = listOf("AUZEF Portal", "Tarih Dergileri", "Osmanlı & Diplomasi", "Arşiv & Kütüphane", "Ansiklopedi & Kaynak")
 
 private fun loadCategories(prefs: SharedPreferences): List<String> {
     val raw = prefs.getString("study_categories_json", null) ?: return defaultCategories()
@@ -2478,12 +2493,12 @@ private fun saveCategories(prefs: SharedPreferences, cats: List<String>) {
 }
 
 private fun loadPinnedTabCategories(prefs: SharedPreferences): List<String> {
-    val raw = prefs.getString("pinned_study_tabs_json", null) ?: return listOf("AUZEF Portal", "Sömürgecilik Tarihi", "Osmanlı Tarihi")
+    val raw = prefs.getString("pinned_study_tabs_json", null) ?: return listOf("AUZEF Portal", "Tarih Dergileri", "Osmanlı & Diplomasi", "Arşiv & Kütüphane")
     return try {
         val arr = JSONArray(raw)
         List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() && it != "Tümü" }.distinct()
     } catch (_: Exception) {
-        listOf("AUZEF Portal", "Sömürgecilik Tarihi", "Osmanlı Tarihi")
+        listOf("AUZEF Portal", "Tarih Dergileri", "Osmanlı & Diplomasi", "Arşiv & Kütüphane")
     }
 }
 
@@ -2507,7 +2522,7 @@ private fun parseStudySourcesJson(raw: String): List<StudySourceItem> {
                 id = o.optString("id", "src_$i"),
                 title = o.optString("title", "Kaynak"),
                 category = o.optString("category", "AUZEF Portal"),
-                url = normalizeUrl(o.optString("url", "https://auzefalms.istanbul.edu.tr")),
+                url = normalizeUrl(o.optString("url", "https://auzef.istanbul.edu.tr/")),
                 note = o.optString("note", ""),
                 isFavorite = o.optBoolean("fav", false),
                 isPinned = o.optBoolean("pin", false),
@@ -2914,7 +2929,7 @@ private suspend fun fetchAiStudySuggestions(apiKey: String, topic: String, categ
                 id = "ai_${System.currentTimeMillis()}_$i",
                 title = o.optString("title", "Kaynak ${i + 1}"),
                 category = category,
-                url = normalizeUrl(o.optString("url", "https://auzefalms.istanbul.edu.tr")),
+                url = normalizeUrl(o.optString("url", "https://auzef.istanbul.edu.tr/")),
                 note = o.optString("note", "Gemini önerisi")
             )
         }
