@@ -65,12 +65,15 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.School
@@ -78,6 +81,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -147,9 +151,9 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CURRENT_APP_VERSION = "3.2"
+private const val CURRENT_APP_VERSION = "3.3"
 private const val GITHUB_REPO = "ozzasci/MediaHub"
-private const val NOTIF_CHANNEL_ID = "auzef_asistan_channel_v32"
+private const val NOTIF_CHANNEL_ID = "auzef_asistan_channel_v33"
 private const val COPYRIGHT_TEXT = "© 2026 Oğuz Bulut • AUZEF Asistan v$CURRENT_APP_VERSION"
 
 enum class AppThemeStyle(
@@ -186,6 +190,25 @@ data class StudySourceItem(
     val isPinned: Boolean = false,
     val openCount: Int = 0,
     val rssUrl: String = ""
+)
+
+data class StudyUnitItem(
+    val id: String,
+    val courseName: String,
+    val unitNumber: Int,
+    val title: String,
+    val summary: String,
+    val url: String = "https://auzefalms.istanbul.edu.tr",
+    val isCompleted: Boolean = false
+)
+
+data class ConceptCardItem(
+    val id: String,
+    val courseName: String,
+    val term: String,
+    val dateOrTag: String,
+    val definition: String,
+    val isFlaggedForReview: Boolean = false
 )
 
 data class FeedItem(
@@ -293,11 +316,27 @@ private suspend fun dispatchScheduledRuleNow(
                 )
             }
         }
+        "CONCEPT" -> {
+            val cards = loadConceptCards(prefs)
+            if (cards.isNotEmpty()) {
+                val flagged = cards.filter { it.isFlaggedForReview }.ifEmpty { cards }
+                val c = flagged.random()
+                sendCustomScheduledNotification(
+                    context = context,
+                    title = "Kavram Kartı ($slotTime) • ${c.courseName}",
+                    body = "${c.term} (${c.dateOrTag}): ${c.definition}",
+                    targetUrl = null,
+                    quizId = null,
+                    quizStrategy = null,
+                    notifId = notifUniqueId
+                )
+            }
+        }
         "NOTE" -> {
             sendCustomScheduledNotification(
                 context = context,
                 title = "${rule.label} ($slotTime)",
-                body = rule.customMessage.ifBlank { "AUZEF çalışma ve soru tekrar zamanı." },
+                body = rule.customMessage.ifBlank { "AUZEF ünite ve soru tekrar zamanı." },
                 targetUrl = null,
                 quizId = null,
                 quizStrategy = null,
@@ -323,7 +362,7 @@ private suspend fun dispatchScheduledRuleNow(
                 sendCustomScheduledNotification(
                     context = context,
                     title = "${rule.label} ($slotTime)",
-                    body = "${rule.categoryFilter} başlığındaki ders kaynaklarını inceleyin.",
+                    body = "${rule.categoryFilter} ders kaynaklarını gözden geçirin.",
                     targetUrl = null,
                     quizId = null,
                     quizStrategy = null,
@@ -472,7 +511,7 @@ private fun sendCustomScheduledNotification(
             "AUZEF Asistan Bildirimleri",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Çoklu saatli AUZEF test soruları ve çalışma hatırlatmaları"
+            description = "Çoklu saatli AUZEF test soruları, kavram kartları ve çalışma hatırlatmaları"
         }
         nm.createNotificationChannel(channel)
     }
@@ -604,14 +643,17 @@ private fun buildQuizSession(
     bank: List<QuizQuestionItem>,
     wrongIds: Set<String>,
     strategy: String,
+    subjectFilter: String = "Tümü",
     firstQuestionId: String? = null
 ): QuizSessionState? {
-    if (bank.isEmpty()) return null
+    val filteredBank = if (subjectFilter == "Tümü") bank else bank.filter { it.subject.contains(subjectFilter, ignoreCase = true) }
+    val workingBank = filteredBank.ifEmpty { bank }
+    if (workingBank.isEmpty()) return null
     val firstQ = if (!firstQuestionId.isNullOrBlank()) bank.firstOrNull { it.id == firstQuestionId } else null
 
     val questions = when (strategy) {
         "FIVE_PER_COURSE" -> {
-            val grouped = bank.groupBy { it.subject.substringBefore(" (Ünite").trim() }
+            val grouped = workingBank.groupBy { it.subject.substringBefore(" (Ünite").trim() }
             val picked = grouped.values.flatMap { it.shuffled().take(5) }.shuffled().toMutableList()
             if (firstQ != null) {
                 picked.removeAll { it.id == firstQ.id }
@@ -620,7 +662,7 @@ private fun buildQuizSession(
             picked
         }
         "WRONG_ONLY" -> {
-            val wrongList = bank.filter { it.id in wrongIds }.shuffled().toMutableList()
+            val wrongList = workingBank.filter { it.id in wrongIds }.shuffled().toMutableList()
             if (wrongList.isEmpty()) return null
             if (firstQ != null) {
                 wrongList.removeAll { it.id == firstQ.id }
@@ -629,7 +671,7 @@ private fun buildQuizSession(
             wrongList
         }
         else -> {
-            val randomList = bank.shuffled().take(20).toMutableList()
+            val randomList = workingBank.shuffled().take(20).toMutableList()
             if (firstQ != null) {
                 randomList.removeAll { it.id == firstQ.id }
                 randomList.add(0, firstQ)
@@ -639,10 +681,11 @@ private fun buildQuizSession(
     }
 
     if (questions.isEmpty()) return null
+    val prefix = if (subjectFilter == "Tümü") "AUZEF" else subjectFilter
     val title = when (strategy) {
-        "FIVE_PER_COURSE" -> "AUZEF Karma Deneme (${questions.size} Soru)"
-        "WRONG_ONLY" -> "Yanlış Sorular Tekrarı (${questions.size} Soru)"
-        else -> "AUZEF Deneme Testi (${questions.size} Soru)"
+        "FIVE_PER_COURSE" -> "$prefix Karma Deneme (${questions.size} Soru)"
+        "WRONG_ONLY" -> "$prefix Yanlış Tekrarı (${questions.size} Soru)"
+        else -> "$prefix Testi (${questions.size} Soru)"
     }
     return QuizSessionState(title = title, questions = questions, currentIndex = 0)
 }
@@ -670,6 +713,9 @@ fun AUZEFAsistanApp(
     var categories by remember { mutableStateOf(loadCategories(prefs)) }
     var pinnedTabCategories by remember { mutableStateOf(loadPinnedTabCategories(prefs)) }
     var categoryFilter by remember { mutableStateOf("Tümü") }
+    var unitCourseFilter by remember { mutableStateOf("Tümü") }
+    var conceptCourseFilter by remember { mutableStateOf("Tümü") }
+    var quizSubjectFilter by remember { mutableStateOf("Tümü") }
     var feedCategoryFilter by remember { mutableStateOf("Tümü") }
     var feedSourceFilter by remember { mutableStateOf("Tümü") }
     var feedSearchQuery by remember { mutableStateOf("") }
@@ -677,11 +723,16 @@ fun AUZEFAsistanApp(
     var searchQuery by remember { mutableStateOf("") }
 
     var sources by remember { mutableStateOf(loadStudySources(prefs)) }
+    var studyUnits by remember { mutableStateOf(loadStudyUnits(prefs)) }
+    var conceptCards by remember { mutableStateOf(loadConceptCards(prefs)) }
+    var flippedCardIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var feedItems by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var readingList by remember { mutableStateOf(loadReadingList(prefs)) }
     var scheduledRules by remember { mutableStateOf(loadScheduledNotificationRules(prefs)) }
     var quizBank by remember { mutableStateOf(loadQuizBank(prefs)) }
     var wrongQuestionIds by remember { mutableStateOf(loadWrongQuestionIds(prefs)) }
+    var solvedCount by remember { mutableIntStateOf(prefs.getInt("total_solved_count", 0)) }
+    var correctTotalCount by remember { mutableIntStateOf(prefs.getInt("total_correct_count", 0)) }
     var activeQuizSession by remember {
         mutableStateOf(
             if (!initialQuizId.isNullOrBlank()) {
@@ -689,6 +740,7 @@ fun AUZEFAsistanApp(
                     loadQuizBank(prefs),
                     loadWrongQuestionIds(prefs),
                     initialQuizStrategy ?: "FIVE_PER_COURSE",
+                    "Tümü",
                     initialQuizId
                 )
             } else {
@@ -707,6 +759,8 @@ fun AUZEFAsistanApp(
     var showBackupDialog by remember { mutableStateOf(false) }
     var showCategoryDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showAddUnitDialog by remember { mutableStateOf(false) }
+    var showAddConceptDialog by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var releaseInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var editingItem by remember { mutableStateOf<StudySourceItem?>(null) }
@@ -727,36 +781,55 @@ fun AUZEFAsistanApp(
     var newNote by remember { mutableStateOf("") }
 
     fun updateQuizBank(next: List<QuizQuestionItem>) { quizBank = next; saveQuizBank(prefs, next) }
+    fun updateStudyUnits(next: List<StudyUnitItem>) { studyUnits = next; saveStudyUnits(prefs, next) }
+    fun updateConceptCards(next: List<ConceptCardItem>) { conceptCards = next; saveConceptCards(prefs, next) }
     fun markQuestionResult(questionId: String, isCorrect: Boolean) {
         val nextWrong = if (isCorrect) wrongQuestionIds - questionId else wrongQuestionIds + questionId
         wrongQuestionIds = nextWrong
         saveWrongQuestionIds(prefs, nextWrong)
+        solvedCount += 1
+        if (isCorrect) correctTotalCount += 1
+        prefs.edit().putInt("total_solved_count", solvedCount).putInt("total_correct_count", correctTotalCount).apply()
     }
 
-    val quizFilePickerLauncher = rememberLauncherForActivityResult(
+    val universalJsonPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             coroutineScope.launch {
-                val imported = withContext(Dispatchers.IO) {
+                val raw = withContext(Dispatchers.IO) {
                     try {
-                        val raw = context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader(Charsets.UTF_8)
-                            ?.use { it.readText() }
-                            ?: ""
-                        parseQuizBankJson(raw)
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    } catch (_: Exception) { "" }
                 }
-                if (imported.isNotEmpty()) {
-                    val existingIds = quizBank.map { it.id }.toSet()
-                    val uniqueNew = imported.filterNot { it.id in existingIds }
-                    val merged = if (uniqueNew.isNotEmpty()) uniqueNew + quizBank else imported
-                    updateQuizBank(merged)
-                    Toast.makeText(context, "${imported.size} soru yüklendi (Toplam: ${merged.size})", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(context, "Geçerli JSON soru bulunamadı", Toast.LENGTH_SHORT).show()
+                val importedQuestions = parseQuizBankJson(raw)
+                val importedUnits = parseStudyUnitsJson(raw)
+                val importedConcepts = parseConceptCardsJson(raw)
+                when {
+                    importedQuestions.isNotEmpty() -> {
+                        val existingIds = quizBank.map { it.id }.toSet()
+                        val uniqueNew = importedQuestions.filterNot { it.id in existingIds }
+                        val merged = if (uniqueNew.isNotEmpty()) uniqueNew + quizBank else importedQuestions
+                        updateQuizBank(merged)
+                        Toast.makeText(context, "${importedQuestions.size} soru yüklendi (Toplam: ${merged.size})", Toast.LENGTH_LONG).show()
+                    }
+                    importedUnits.isNotEmpty() -> {
+                        val existingIds = studyUnits.map { it.id }.toSet()
+                        val uniqueNew = importedUnits.filterNot { it.id in existingIds }
+                        val merged = if (uniqueNew.isNotEmpty()) uniqueNew + studyUnits else importedUnits
+                        updateStudyUnits(merged)
+                        Toast.makeText(context, "${importedUnits.size} ünite yüklendi (Toplam: ${merged.size})", Toast.LENGTH_LONG).show()
+                    }
+                    importedConcepts.isNotEmpty() -> {
+                        val existingIds = conceptCards.map { it.id }.toSet()
+                        val uniqueNew = importedConcepts.filterNot { it.id in existingIds }
+                        val merged = if (uniqueNew.isNotEmpty()) uniqueNew + conceptCards else importedConcepts
+                        updateConceptCards(merged)
+                        Toast.makeText(context, "${importedConcepts.size} kavram kartı yüklendi (Toplam: ${merged.size})", Toast.LENGTH_LONG).show()
+                    }
+                    else -> {
+                        Toast.makeText(context, "Dosyada geçerli soru, ünite veya kavram JSON bulunamadı", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -888,6 +961,10 @@ fun AUZEFAsistanApp(
     val quickCategoryTabs = remember(pinnedTabCategories, categories) { pinnedTabCategories.filter { it in categories } }
     val updateAvailable = releaseInfo?.hasUpdate == true
     val totalDailyNotifs = scheduledRules.filter { it.enabled }.sumOf { it.times.size }
+    val completedUnitsCount = studyUnits.count { it.isCompleted }
+    val unitCourses = remember(studyUnits) { listOf("Tümü") + studyUnits.map { it.courseName }.distinct() }
+    val conceptCourses = remember(conceptCards) { listOf("Tümü") + conceptCards.map { it.courseName }.distinct() }
+    val quizSubjects = remember(quizBank) { listOf("Tümü") + quizBank.map { it.subject.substringBefore(" (Ünite").trim() }.distinct() }
 
     Scaffold(
         containerColor = themeStyle.bg,
@@ -904,7 +981,7 @@ fun AUZEFAsistanApp(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${sources.size} Kaynak • ${quizBank.size} Soru • $totalDailyNotifs Bildirim/Gün",
+                            text = "${completedUnitsCount}/${studyUnits.size} Ünite • ${quizBank.size} Soru • $totalDailyNotifs Alarm",
                             color = themeStyle.textSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -914,7 +991,7 @@ fun AUZEFAsistanApp(
                 },
                 actions = {
                     IconButton(onClick = {
-                        val built = buildQuizSession(quizBank, wrongQuestionIds, "FIVE_PER_COURSE")
+                        val built = buildQuizSession(quizBank, wrongQuestionIds, "FIVE_PER_COURSE", quizSubjectFilter)
                         if (built != null) activeQuizSession = built
                         else Toast.makeText(context, "Soru havuzu boş", Toast.LENGTH_SHORT).show()
                     }) {
@@ -946,11 +1023,11 @@ fun AUZEFAsistanApp(
                             modifier = Modifier.background(themeStyle.card)
                         ) {
                             DropdownMenuItem(
-                                text = { Text("JSON Soru Havuzu Yükle (${quizBank.size})", color = themeStyle.textPrimary, fontSize = 13.sp) },
+                                text = { Text("JSON Yükle (Soru / Ünite / Kavram)", color = themeStyle.textPrimary, fontSize = 13.sp) },
                                 leadingIcon = { Icon(Icons.Default.FolderOpen, null, tint = themeStyle.secondary) },
                                 onClick = {
                                     showOverflowMenu = false
-                                    quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    universalJsonPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 }
                             )
                             DropdownMenuItem(
@@ -1015,24 +1092,24 @@ fun AUZEFAsistanApp(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
-                        if (feedItems.isEmpty()) refreshFeed(sources)
-                    },
-                    icon = { Icon(Icons.Default.RssFeed, null) },
-                    label = { Text("Akış/RSS", fontSize = 10.sp) }
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Default.MenuBook, null) },
+                    label = { Text("Üniteler", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Quiz, null) },
-                    label = { Text("Sınav/Test", fontSize = 10.sp) }
+                    label = { Text("Sınav/Kart", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Bookmark, null) },
-                    label = { Text("Not/Ekle", fontSize = 10.sp) }
+                    onClick = {
+                        selectedTab = 3
+                        if (feedItems.isEmpty()) refreshFeed(sources)
+                    },
+                    icon = { Icon(Icons.Default.RssFeed, null) },
+                    label = { Text("Akış/Not", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 4,
@@ -1118,7 +1195,7 @@ fun AUZEFAsistanApp(
                                 onShowFeed = {
                                     feedSourceFilter = item.title
                                     feedCategoryFilter = "Tümü"
-                                    selectedTab = 1
+                                    selectedTab = 3
                                 },
                                 onTogglePin = {
                                     updateSources(sources.map { if (it.id == item.id) it.copy(isPinned = !it.isPinned) else it })
@@ -1138,126 +1215,88 @@ fun AUZEFAsistanApp(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("AUZEF & Güncel Akış Başlıkları", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("${feedItems.size} başlık • Günlük $totalDailyNotifs bildirim", color = themeStyle.textSecondary, fontSize = 11.sp)
-                        }
-                        IconButton(onClick = { showScheduleDialog = true }) {
-                            Icon(Icons.Default.AccessTime, "Zamanla", tint = Color(0xFFF59E0B))
-                        }
-                        Button(
-                            onClick = { refreshFeed(sources) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Yenile", fontSize = 11.sp)
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = feedSearchQuery,
-                        onValueChange = { feedSearchQuery = it },
-                        placeholder = { Text("Başlıklarda ara...", color = themeStyle.textSecondary, fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = themeStyle.textSecondary) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    if (isLoadingFeed) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-
-                    val rssSources = remember(sources) { sources.filter { it.rssUrl.isNotBlank() } }
-
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        color = themeStyle.card,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(14.dp))
                     ) {
-                        item {
-                            FilterChip(
-                                selected = feedSourceFilter == "Tümü" && feedSearchQuery.isBlank(),
-                                onClick = {
-                                    feedSourceFilter = "Tümü"
-                                    feedCategoryFilter = "Tümü"
-                                    feedSearchQuery = ""
-                                },
-                                label = { Text("Tüm Akışlar", fontSize = 10.sp) }
-                            )
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Ünite Takip & Çalışma Akışı", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text("Tamamlanan: $completedUnitsCount / ${studyUnits.size} Ünite", color = themeStyle.textSecondary, fontSize = 11.sp)
+                                }
+                                Button(
+                                    onClick = { showAddUnitDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Ünite Ekle", fontSize = 11.sp)
+                                }
+                            }
+                            val progress = if (studyUnits.isEmpty()) 0f else completedUnitsCount.toFloat() / studyUnits.size.toFloat()
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                            OutlinedButton(
+                                onClick = { universalJsonPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("JSON Dosyasından Toplu Ünite Yükle", fontSize = 11.sp)
+                            }
                         }
-                        items(rssSources) { src ->
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(unitCourses) { course ->
                             FilterChip(
-                                selected = feedSourceFilter == src.title,
-                                onClick = {
-                                    feedSourceFilter = if (feedSourceFilter == src.title) "Tümü" else src.title
-                                },
-                                label = { Text(src.title, fontSize = 10.sp) }
+                                selected = unitCourseFilter == course,
+                                onClick = { unitCourseFilter = course },
+                                label = { Text(course, fontSize = 11.sp) }
                             )
                         }
                     }
 
-                    val visibleFeed = remember(feedItems, feedCategoryFilter, feedSourceFilter, feedSearchQuery) {
-                        feedItems.filter { h ->
-                            val catOk = feedCategoryFilter == "Tümü" || h.category == feedCategoryFilter
-                            val srcOk = feedSourceFilter == "Tümü" || h.sourceTitle == feedSourceFilter
-                            val qOk = feedSearchQuery.isBlank() ||
-                                h.title.contains(feedSearchQuery, true) ||
-                                h.sourceTitle.contains(feedSearchQuery, true)
-                            catOk && srcOk && qOk
-                        }
+                    val visibleUnits = remember(studyUnits, unitCourseFilter) {
+                        studyUnits.filter { unitCourseFilter == "Tümü" || it.courseName == unitCourseFilter }
+                            .sortedWith(compareBy({ it.courseName }, { it.unitNumber }))
                     }
 
                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(visibleFeed, key = { it.id }) { h ->
-                            val isSaved = readingList.any { it.link == h.link }
+                        items(visibleUnits, key = { it.id }) { unit ->
                             Surface(
-                                color = themeStyle.card,
+                                color = if (unit.isCompleted) themeStyle.altCard else themeStyle.card,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, themeStyle.border, RoundedCornerShape(14.dp))
+                                    .border(1.dp, if (unit.isCompleted) themeStyle.secondary else themeStyle.border, RoundedCornerShape(14.dp))
                                     .clickable {
-                                        incrementOpenCount(h.sourceId)
-                                        openUrl(h.link)
+                                        updateStudyUnits(studyUnits.map { if (it.id == unit.id) it.copy(isCompleted = !it.isCompleted) else it })
                                     }
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("${h.sourceTitle} • ${h.category}", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    Text(h.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (unit.isCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = "Durum",
+                                        tint = if (unit.isCompleted) themeStyle.secondary else themeStyle.textSecondary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("${unit.courseName} • Ünite ${unit.unitNumber}", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(unit.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        if (unit.summary.isNotBlank()) {
+                                            Text(unit.summary, color = themeStyle.textSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (unit.url.isNotBlank()) {
                                         OutlinedButton(
-                                            onClick = {
-                                                if (isSaved) {
-                                                    updateReadingList(readingList.filterNot { it.link == h.link })
-                                                } else {
-                                                    updateReadingList(listOf(h) + readingList)
-                                                }
-                                            },
+                                            onClick = { openUrl(unit.url) },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
-                                            Icon(
-                                                if (isSaved) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                                                null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(if (isSaved) "Listede" else "Kaydet", fontSize = 10.sp)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { requestSummary(h) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Icon(Icons.Default.Summarize, null, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Özetle", fontSize = 10.sp)
-                                        }
-                                        IconButton(
-                                            onClick = { shareText("${h.title}\n${h.link}") },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(Icons.Default.Share, "Paylaş", tint = themeStyle.textSecondary, modifier = Modifier.size(15.dp))
+                                            Text("Aç", fontSize = 10.sp)
                                         }
                                     }
                                 }
@@ -1276,48 +1315,131 @@ fun AUZEFAsistanApp(
                         modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(16.dp))
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("AUZEF Soru Bankası & Çoklu Saatli Bildirim", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("Havuzdaki Soru: ${quizBank.size} • Yanlış Soru: ${wrongQuestionIds.size} • Günlük Bildirim: $totalDailyNotifs", color = themeStyle.textSecondary, fontSize = 12.sp)
+                            Text("AUZEF Sınav Simülasyonu & İlerleme", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            val accuracyPct = if (solvedCount == 0) 0 else (correctTotalCount * 100) / solvedCount
+                            Text("Soru Havuzu: ${quizBank.size} • Yanlış: ${wrongQuestionIds.size} • Başarı: %$accuracyPct ($correctTotalCount/$solvedCount)", color = themeStyle.textSecondary, fontSize = 11.sp)
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(quizSubjects) { subj ->
+                                    FilterChip(
+                                        selected = quizSubjectFilter == subj,
+                                        onClick = { quizSubjectFilter = subj },
+                                        label = { Text(subj, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
 
                             Button(
                                 onClick = {
-                                    val built = buildQuizSession(quizBank, wrongQuestionIds, "FIVE_PER_COURSE")
+                                    val built = buildQuizSession(quizBank, wrongQuestionIds, "FIVE_PER_COURSE", quizSubjectFilter)
                                     if (built != null) activeQuizSession = built
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.Quiz, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Karma Deneme Testi Başlat")
+                                Text("Deneme Testi Başlat ($quizSubjectFilter)")
                             }
 
                             OutlinedButton(
                                 onClick = {
-                                    val built = buildQuizSession(quizBank, wrongQuestionIds, "WRONG_ONLY")
+                                    val built = buildQuizSession(quizBank, wrongQuestionIds, "WRONG_ONLY", quizSubjectFilter)
                                     if (built != null) activeQuizSession = built
-                                    else Toast.makeText(context, "Yanlış soru bulunmuyor", Toast.LENGTH_SHORT).show()
+                                    else Toast.makeText(context, "Seçili derste yanlış soru yok", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Yanlış Soruları Tekrar Çöz (${wrongQuestionIds.size})")
                             }
 
-                            Button(
-                                onClick = { quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("JSON Soru Bankası Dosyası Yükle")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { universalJsonPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("JSON Yükle", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { showScheduleDialog = true },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Alarm ($totalDailyNotifs/gün)", fontSize = 11.sp)
+                                }
                             }
+                        }
+                    }
 
-                            OutlinedButton(
-                                onClick = { showScheduleDialog = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp))
+                    Surface(
+                        color = themeStyle.card,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Style, null, tint = themeStyle.primary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Çoklu Saatli Bildirim Programla")
+                                Text("Kavram & Kronoloji Kartları (${conceptCards.size})", color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { showAddConceptDialog = true }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                    Text("+ Kart Ekle", fontSize = 11.sp)
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(conceptCourses) { cCourse ->
+                                    FilterChip(
+                                        selected = conceptCourseFilter == cCourse,
+                                        onClick = { conceptCourseFilter = cCourse },
+                                        label = { Text(cCourse, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                            val visibleConcepts = remember(conceptCards, conceptCourseFilter) {
+                                conceptCards.filter { conceptCourseFilter == "Tümü" || it.courseName == conceptCourseFilter }
+                            }
+                            visibleConcepts.forEach { card ->
+                                val isFlipped = card.id in flippedCardIds
+                                Surface(
+                                    color = if (card.isFlaggedForReview) Color(0xFFF59E0B).copy(alpha = 0.14f) else themeStyle.altCard,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, if (card.isFlaggedForReview) Color(0xFFF59E0B) else themeStyle.border, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            flippedCardIds = if (isFlipped) flippedCardIds - card.id else flippedCardIds + card.id
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.HistoryEdu, null, tint = themeStyle.primary, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("${card.courseName} • ${card.dateOrTag}", color = themeStyle.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                            IconButton(
+                                                onClick = {
+                                                    updateConceptCards(conceptCards.map { if (it.id == card.id) it.copy(isFlaggedForReview = !it.isFlaggedForReview) else it })
+                                                },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    if (card.isFlaggedForReview) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                    "Tekrar",
+                                                    tint = if (card.isFlaggedForReview) Color(0xFFF59E0B) else themeStyle.textSecondary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(card.term, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (isFlipped) card.definition else "Açıklamayı görmek için dokunun...",
+                                            color = if (isFlipped) themeStyle.textPrimary else themeStyle.textSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1327,21 +1449,78 @@ fun AUZEFAsistanApp(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("AUZEF Akış, Duyuru & Ders Notları", color = themeStyle.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("${feedItems.size} başlık • ${readingList.size} kayıtlı not", color = themeStyle.textSecondary, fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = { refreshFeed(sources) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Yenile", fontSize = 11.sp)
+                        }
+                    }
+
+                    if (isLoadingFeed) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+
                     if (readingList.isNotEmpty()) {
-                        Text("Kaydedilen Okuma Listesi (${readingList.size})", color = themeStyle.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Sonra Oku / Kayıtlı Başlıklar (${readingList.size})", color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         readingList.forEach { saved ->
                             Surface(
                                 color = themeStyle.altCard,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(14.dp)).clickable { openUrl(saved.link) }
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(12.dp)).clickable { openUrl(saved.link) }
                             ) {
-                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("${saved.sourceTitle} • ${saved.category}", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        Text(saved.title, color = themeStyle.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(saved.title, color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                     IconButton(onClick = { updateReadingList(readingList.filterNot { it.link == saved.link }) }) {
                                         Icon(Icons.Default.Delete, "Sil", tint = themeStyle.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val visibleFeed = remember(feedItems, feedCategoryFilter, feedSourceFilter, feedSearchQuery) {
+                        feedItems.filter { h ->
+                            val catOk = feedCategoryFilter == "Tümü" || h.category == feedCategoryFilter
+                            val srcOk = feedSourceFilter == "Tümü" || h.sourceTitle == feedSourceFilter
+                            val qOk = feedSearchQuery.isBlank() || h.title.contains(feedSearchQuery, true)
+                            catOk && srcOk && qOk
+                        }.take(12)
+                    }
+
+                    visibleFeed.forEach { h ->
+                        val isSaved = readingList.any { it.link == h.link }
+                        Surface(
+                            color = themeStyle.card,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, themeStyle.border, RoundedCornerShape(12.dp)).clickable { openUrl(h.link) }
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("${h.sourceTitle} • ${h.category}", color = themeStyle.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(h.title, color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isSaved) updateReadingList(readingList.filterNot { it.link == h.link })
+                                            else updateReadingList(listOf(h) + readingList)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(if (isSaved) "Listede" else "Kaydet", fontSize = 10.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { requestSummary(h) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Özetle", fontSize = 10.sp)
                                     }
                                 }
                             }
@@ -1436,9 +1615,7 @@ fun AUZEFAsistanApp(
                             }
                         }
                     }
-                    if (isSearchingAi) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                    if (isSearchingAi) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     aiSuggestions.forEach { sug ->
                         Surface(
                             color = themeStyle.altCard,
@@ -1468,6 +1645,83 @@ fun AUZEFAsistanApp(
                 }
             }
         }
+    }
+
+    if (showAddUnitDialog) {
+        var uCourse by remember { mutableStateOf("Sömürgecilik Tarihi") }
+        var uNum by remember { mutableStateOf("1") }
+        var uTitle by remember { mutableStateOf("") }
+        var uSummary by remember { mutableStateOf("") }
+        var uUrl by remember { mutableStateOf("https://auzefalms.istanbul.edu.tr") }
+        AlertDialog(
+            onDismissRequest = { showAddUnitDialog = false },
+            containerColor = themeStyle.card,
+            title = { Text("Yeni Ders Ünitesi Ekle", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = uCourse, onValueChange = { uCourse = it }, label = { Text("Ders Adı") }, singleLine = true)
+                    OutlinedTextField(value = uNum, onValueChange = { uNum = it }, label = { Text("Ünite No (1-14)") }, singleLine = true)
+                    OutlinedTextField(value = uTitle, onValueChange = { uTitle = it }, label = { Text("Ünite Başlığı") }, singleLine = true)
+                    OutlinedTextField(value = uSummary, onValueChange = { uSummary = it }, label = { Text("Kısa Konu Özeti") }, maxLines = 3)
+                    OutlinedTextField(value = uUrl, onValueChange = { uUrl = it }, label = { Text("ALMS / PDF Bağlantısı") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (uTitle.isNotBlank()) {
+                        val added = StudyUnitItem(
+                            id = "unit_${System.currentTimeMillis()}",
+                            courseName = uCourse.trim().ifBlank { "AUZEF" },
+                            unitNumber = uNum.trim().toIntOrNull() ?: 1,
+                            title = uTitle.trim(),
+                            summary = uSummary.trim(),
+                            url = normalizeUrl(uUrl.trim()),
+                            isCompleted = false
+                        )
+                        updateStudyUnits(studyUnits + added)
+                        showAddUnitDialog = false
+                    }
+                }) { Text("Kaydet") }
+            },
+            dismissButton = { TextButton(onClick = { showAddUnitDialog = false }) { Text("İptal") } }
+        )
+    }
+
+    if (showAddConceptDialog) {
+        var cCourse by remember { mutableStateOf("Sömürgecilik Tarihi") }
+        var cTerm by remember { mutableStateOf("") }
+        var cTag by remember { mutableStateOf("1494") }
+        var cDef by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddConceptDialog = false },
+            containerColor = themeStyle.card,
+            title = { Text("Kavram / Kronoloji Kartı Ekle", color = themeStyle.textPrimary, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = cCourse, onValueChange = { cCourse = it }, label = { Text("Ders Adı") }, singleLine = true)
+                    OutlinedTextField(value = cTerm, onValueChange = { cTerm = it }, label = { Text("Kavram veya Olay") }, singleLine = true)
+                    OutlinedTextField(value = cTag, onValueChange = { cTag = it }, label = { Text("Tarih / Dönem Etiketi") }, singleLine = true)
+                    OutlinedTextField(value = cDef, onValueChange = { cDef = it }, label = { Text("Açıklama") }, maxLines = 3)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (cTerm.isNotBlank() && cDef.isNotBlank()) {
+                        val added = ConceptCardItem(
+                            id = "concept_${System.currentTimeMillis()}",
+                            courseName = cCourse.trim().ifBlank { "AUZEF" },
+                            term = cTerm.trim(),
+                            dateOrTag = cTag.trim(),
+                            definition = cDef.trim(),
+                            isFlaggedForReview = true
+                        )
+                        updateConceptCards(listOf(added) + conceptCards)
+                        showAddConceptDialog = false
+                    }
+                }) { Text("Ekle") }
+            },
+            dismissButton = { TextButton(onClick = { showAddConceptDialog = false }) { Text("İptal") } }
+        )
     }
 
     activeQuizSession?.let { session ->
@@ -1563,7 +1817,7 @@ fun AUZEFAsistanApp(
     }
 
     if (showScheduleDialog) {
-        var newRuleLabel by remember { mutableStateOf("AUZEF Günlük Soru") }
+        var newRuleLabel by remember { mutableStateOf("AUZEF Günlük Tekrar") }
         var timeSlots by remember { mutableStateOf(listOf("10:00", "14:00", "18:00", "21:30")) }
         var selectedDays by remember { mutableStateOf<List<Int>>(emptyList()) }
         var ruleMode by remember { mutableStateOf("QUIZ") }
@@ -1592,8 +1846,8 @@ fun AUZEFAsistanApp(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = ruleMode == "QUIZ", onClick = { ruleMode = "QUIZ" }, label = { Text("Test Sorusu", fontSize = 11.sp) })
+                        FilterChip(selected = ruleMode == "CONCEPT", onClick = { ruleMode = "CONCEPT" }, label = { Text("Kavram Kartı", fontSize = 11.sp) })
                         FilterChip(selected = ruleMode == "NOTE", onClick = { ruleMode = "NOTE" }, label = { Text("Özel Not", fontSize = 11.sp) })
-                        FilterChip(selected = ruleMode == "RSS", onClick = { ruleMode = "RSS" }, label = { Text("Akış", fontSize = 11.sp) })
                     }
                     OutlinedTextField(value = newRuleLabel, onValueChange = { newRuleLabel = it }, label = { Text("Başlık") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1608,13 +1862,7 @@ fun AUZEFAsistanApp(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                         ) { Text("Saat Ekle", fontSize = 10.sp) }
                     }
-                    if (ruleMode == "QUIZ") {
-                        Button(onClick = { quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("JSON Soru Havuzu Seç (${quizBank.size} Soru)", fontSize = 11.sp)
-                        }
-                    } else if (ruleMode == "NOTE") {
+                    if (ruleMode == "NOTE") {
                         OutlinedTextField(value = customMsg, onValueChange = { customMsg = it }, label = { Text("Hatırlatma Metni") }, modifier = Modifier.fillMaxWidth())
                     }
                     Button(
@@ -2099,6 +2347,111 @@ private fun StudySourceCard(
     }
 }
 
+private fun defaultStudyUnits(): List<StudyUnitItem> = listOf(
+    StudyUnitItem("u_som_1", "Sömürgecilik Tarihi", 1, "Coğrafi Keşifler ve İlk Sömürge İmparatorlukları", "Portekiz ve İspanya yayılmacılığı, 1494 Tordesillas Antlaşması", "https://auzefalms.istanbul.edu.tr", false),
+    StudyUnitItem("u_som_2", "Sömürgecilik Tarihi", 2, "Merkantilizm ve Atlantik Ticareti", "Sömürge şirketleri, ticaret tekelleri ve sömürge ekonomisi", "https://auzefalms.istanbul.edu.tr", false),
+    StudyUnitItem("u_abd_1", "Abdülaziz Dönemi Osmanlı Tarihi", 1, "Sultan Abdülaziz'in Tahta Çıkışı ve İç Siyaset", "1861 cülusu, Fuad ve Âli Paşa dönemleri, bürokratik merkezileşme", "https://auzefalms.istanbul.edu.tr", false),
+    StudyUnitItem("u_abd_2", "Abdülaziz Dönemi Osmanlı Tarihi", 2, "1864 Vilayet Nizamnamesi ve Hukuk Reformları", "Taşra idaresinin yeniden düzenlenmesi, Mecelle hazırlıkları ve Şura-yı Devlet", "https://auzefalms.istanbul.edu.tr", false)
+)
+
+private fun parseStudyUnitsJson(raw: String): List<StudyUnitItem> {
+    return try {
+        val arr = JSONArray(raw.trim())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val title = o.optString("title", "").trim()
+            val unitNum = o.optInt("unitNumber", o.optInt("unit", 0))
+            if (title.isBlank() || unitNum <= 0) null else StudyUnitItem(
+                id = o.optString("id", "unit_${System.currentTimeMillis()}_$i"),
+                courseName = o.optString("courseName", o.optString("course", "AUZEF")).trim(),
+                unitNumber = unitNum,
+                title = title,
+                summary = o.optString("summary", "").trim(),
+                url = normalizeUrl(o.optString("url", "https://auzefalms.istanbul.edu.tr")),
+                isCompleted = o.optBoolean("isCompleted", false)
+            )
+        }.filterNotNull()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun loadStudyUnits(prefs: SharedPreferences): List<StudyUnitItem> {
+    val raw = prefs.getString("study_units_json", null) ?: return defaultStudyUnits()
+    val parsed = parseStudyUnitsJson(raw)
+    return if (parsed.isEmpty()) defaultStudyUnits() else parsed
+}
+
+private fun saveStudyUnits(prefs: SharedPreferences, units: List<StudyUnitItem>) {
+    try {
+        val arr = JSONArray()
+        units.forEach {
+            arr.put(JSONObject().apply {
+                put("id", it.id)
+                put("courseName", it.courseName)
+                put("unitNumber", it.unitNumber)
+                put("title", it.title)
+                put("summary", it.summary)
+                put("url", it.url)
+                put("isCompleted", it.isCompleted)
+            })
+        }
+        prefs.edit().putString("study_units_json", arr.toString()).apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun defaultConceptCards(): List<ConceptCardItem> = listOf(
+    ConceptCardItem("c_1", "Sömürgecilik Tarihi", "Tordesillas Antlaşması", "1494", "İspanya ve Portekiz arasında yeni keşfedilen toprakların paylaşım sınırını belirleyen antlaşma.", false),
+    ConceptCardItem("c_2", "Abdülaziz Dönemi Osmanlı Tarihi", "Vilayet Nizamnamesi", "1864", "Eyalet sistemi yerine vilayet, liva, kaza ve nahiye teşkilatlanmasını getiren düzenleme.", false),
+    ConceptCardItem("c_3", "Osmanlı Tarihi", "Hendesehane", "1734", "Osmanlı Devleti'nde Batı tarzında açılan ilk modern askeri mühendislik ve teknik okul.", false)
+)
+
+private fun parseConceptCardsJson(raw: String): List<ConceptCardItem> {
+    return try {
+        val arr = JSONArray(raw.trim())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val term = o.optString("term", "").trim()
+            val def = o.optString("definition", "").trim()
+            if (term.isBlank() || def.isBlank()) null else ConceptCardItem(
+                id = o.optString("id", "concept_${System.currentTimeMillis()}_$i"),
+                courseName = o.optString("courseName", o.optString("course", "AUZEF")).trim(),
+                term = term,
+                dateOrTag = o.optString("dateOrTag", o.optString("date", "Kavram")).trim(),
+                definition = def,
+                isFlaggedForReview = o.optBoolean("isFlaggedForReview", false)
+            )
+        }.filterNotNull()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun loadConceptCards(prefs: SharedPreferences): List<ConceptCardItem> {
+    val raw = prefs.getString("concept_cards_json", null) ?: return defaultConceptCards()
+    val parsed = parseConceptCardsJson(raw)
+    return if (parsed.isEmpty()) defaultConceptCards() else parsed
+}
+
+private fun saveConceptCards(prefs: SharedPreferences, cards: List<ConceptCardItem>) {
+    try {
+        val arr = JSONArray()
+        cards.forEach {
+            arr.put(JSONObject().apply {
+                put("id", it.id)
+                put("courseName", it.courseName)
+                put("term", it.term)
+                put("dateOrTag", it.dateOrTag)
+                put("definition", it.definition)
+                put("isFlaggedForReview", it.isFlaggedForReview)
+            })
+        }
+        prefs.edit().putString("concept_cards_json", arr.toString()).apply()
+    } catch (_: Exception) {
+    }
+}
+
 private fun defaultStudySources(): List<StudySourceItem> = listOf(
     StudySourceItem("auzef_alms", "AUZEF Öğrenme Sistemi (ALMS)", "AUZEF Portal", "https://auzefalms.istanbul.edu.tr", "Ders üniteleri, videolar ve sınav hazırlık", isFavorite = true, isPinned = true),
     StudySourceItem("iu_aksis", "İÜ AKSİS Öğrenci Portalı", "AUZEF Portal", "https://aksis.istanbul.edu.tr", "Sınav takvimi, ders kayıt ve duyurular", isFavorite = true, isPinned = true),
@@ -2249,7 +2602,7 @@ private fun defaultQuizQuestions(): List<QuizQuestionItem> = listOf(
     ),
     QuizQuestionItem(
         "q_2",
-        "Osmanlı Tarihi (Abdülaziz Dönemi)",
+        "Abdülaziz Dönemi Osmanlı Tarihi",
         "Sultan Abdülaziz döneminde (1864) yayımlanan ve Osmanlı taşra yönetiminde önemli bir adım sayılan düzenleme hangisidir?",
         listOf("Vilayet Nizamnamesi", "Sened-i İttifak", "Teşkilat-ı Esasiye", "Kabotaj Kanunu"),
         0,
@@ -2402,7 +2755,7 @@ private fun fetchSingleFeed(source: StudySourceItem, maxItems: Int): List<FeedIt
     return try {
         val conn = (URL(source.rssUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; AUZEFAsistan/3.2)")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; AUZEFAsistan/3.3)")
             instanceFollowRedirects = true
             connectTimeout = 7000
             readTimeout = 7000
