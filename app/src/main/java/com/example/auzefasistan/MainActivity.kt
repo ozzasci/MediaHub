@@ -166,62 +166,10 @@ enum class AppThemeStyle(
     val textPrimary: Color,
     val textSecondary: Color
 ) {
-    LIGHT_MODERN(
-        "light_modern",
-        "Açık Modern",
-        false,
-        Color(0xFF0A84FF),
-        Color(0xFF16A34A),
-        Color(0xFFF1F5F9),
-        Color(0xFFFFFFFF),
-        Color(0xFFFFFFFF),
-        Color(0xFFE0F2FE),
-        Color(0xFFCBD5E1),
-        Color(0xFF0F172A),
-        Color(0xFF475569)
-    ),
-    DARK_SAPPHIRE(
-        "dark_sapphire",
-        "Gece Safir",
-        true,
-        Color(0xFF38BDF8),
-        Color(0xFF34D399),
-        Color(0xFF0B1120),
-        Color(0xFF111827),
-        Color(0xFF1E293B),
-        Color(0xFF172554),
-        Color(0xFF334155),
-        Color(0xFFF8FAFC),
-        Color(0xFF94A3B8)
-    ),
-    AMOLED_BLACK(
-        "amoled_black",
-        "AMOLED Siyah",
-        true,
-        Color(0xFF0A84FF),
-        Color(0xFF30D158),
-        Color(0xFF000000),
-        Color(0xFF09090B),
-        Color(0xFF121215),
-        Color(0xFF18181B),
-        Color(0xFF27272A),
-        Color(0xFFFFFFFF),
-        Color(0xFFA1A1AA)
-    ),
-    EMERALD_CREAM(
-        "emerald_cream",
-        "Zümrüt & Krem",
-        false,
-        Color(0xFF059669),
-        Color(0xFFD97706),
-        Color(0xFFF5F5F0),
-        Color(0xFFFFFFFF),
-        Color(0xFFFFFFFF),
-        Color(0xFFD1FAE5),
-        Color(0xFFD6D3D1),
-        Color(0xFF1C1917),
-        Color(0xFF57534E)
-    );
+    LIGHT_MODERN("light_modern", "Açık Modern", false, Color(0xFF0A84FF), Color(0xFF16A34A), Color(0xFFF1F5F9), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFE0F2FE), Color(0xFFCBD5E1), Color(0xFF0F172A), Color(0xFF475569)),
+    DARK_SAPPHIRE("dark_sapphire", "Gece Safir", true, Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFF0B1120), Color(0xFF111827), Color(0xFF1E293B), Color(0xFF172554), Color(0xFF334155), Color(0xFFF8FAFC), Color(0xFF94A3B8)),
+    AMOLED_BLACK("amoled_black", "AMOLED Siyah", true, Color(0xFF0A84FF), Color(0xFF30D158), Color(0xFF000000), Color(0xFF09090B), Color(0xFF121215), Color(0xFF18181B), Color(0xFF27272A), Color(0xFFFFFFFF), Color(0xFFA1A1AA)),
+    EMERALD_CREAM("emerald_cream", "Zümrüt & Krem", false, Color(0xFF059669), Color(0xFFD97706), Color(0xFFF5F5F0), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFD1FAE5), Color(0xFFD6D3D1), Color(0xFF1C1917), Color(0xFF57534E));
 
     companion object {
         fun fromId(id: String?): AppThemeStyle = values().firstOrNull { it.id == id } ?: LIGHT_MODERN
@@ -715,9 +663,7 @@ fun AUZEFAsistanApp(
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            Toast.makeText(context, "Bildirim izni verildi", Toast.LENGTH_SHORT).show()
-        }
+        if (granted) Toast.makeText(context, "Bildirim izni verildi", Toast.LENGTH_SHORT).show()
     }
 
     var selectedTab by remember { mutableIntStateOf(if (initialSharedUrl != null) 3 else 0) }
@@ -780,11 +726,7 @@ fun AUZEFAsistanApp(
     var newRssUrl by remember { mutableStateOf("") }
     var newNote by remember { mutableStateOf("") }
 
-    fun updateQuizBank(next: List<QuizQuestionItem>) {
-        quizBank = next
-        saveQuizBank(prefs, next)
-    }
-
+    fun updateQuizBank(next: List<QuizQuestionItem>) { quizBank = next; saveQuizBank(prefs, next) }
     fun markQuestionResult(questionId: String, isCorrect: Boolean) {
         val nextWrong = if (isCorrect) wrongQuestionIds - questionId else wrongQuestionIds + questionId
         wrongQuestionIds = nextWrong
@@ -812,11 +754,7 @@ fun AUZEFAsistanApp(
                     val uniqueNew = imported.filterNot { it.id in existingIds }
                     val merged = if (uniqueNew.isNotEmpty()) uniqueNew + quizBank else imported
                     updateQuizBank(merged)
-                    Toast.makeText(
-                        context,
-                        "${imported.size} soru yüklendi (Toplam: ${merged.size})",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(context, "${imported.size} soru yüklendi (Toplam: ${merged.size})", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(context, "Geçerli JSON soru bulunamadı", Toast.LENGTH_SHORT).show()
                 }
@@ -829,9 +767,7 @@ fun AUZEFAsistanApp(
         isLoadingFeed = true
         coroutineScope.launch {
             val fetched = fetchAllFeedItems(targetSources)
-            if (fetched.isNotEmpty()) {
-                feedItems = fetched
-            }
+            if (fetched.isNotEmpty()) feedItems = fetched
             isLoadingFeed = false
         }
     }
@@ -841,18 +777,13 @@ fun AUZEFAsistanApp(
         releaseInfo = checkLatestGithubRelease(GITHUB_REPO, CURRENT_APP_VERSION)
     }
 
-    fun updateSources(next: List<StudySourceItem>) {
-        sources = next
-        saveStudySources(prefs, next)
-    }
-
+    fun updateSources(next: List<StudySourceItem>) { sources = next; saveStudySources(prefs, next) }
     fun deleteSourceItem(target: StudySourceItem) {
         val deletedIds = (prefs.getStringSet("deleted_source_ids", emptySet()) ?: emptySet()) + target.id
         prefs.edit().putStringSet("deleted_source_ids", deletedIds).apply()
         updateSources(sources.filterNot { it.id == target.id })
         Toast.makeText(context, "${target.title} silindi", Toast.LENGTH_SHORT).show()
     }
-
     fun restoreDefaultSources() {
         prefs.edit().remove("deleted_source_ids").apply()
         val restored = mergeWithDefaults(sources, emptySet())
@@ -860,12 +791,7 @@ fun AUZEFAsistanApp(
         refreshFeed(restored)
         Toast.makeText(context, "Varsayılan AUZEF kaynakları geri yüklendi", Toast.LENGTH_SHORT).show()
     }
-
-    fun updateReadingList(next: List<FeedItem>) {
-        readingList = next
-        saveReadingList(prefs, next)
-    }
-
+    fun updateReadingList(next: List<FeedItem>) { readingList = next; saveReadingList(prefs, next) }
     fun updateScheduledRules(next: List<ScheduledNotificationRule>) {
         val oldById = scheduledRules.associateBy { it.id }
         val nextIds = next.map { it.id }.toSet()
@@ -881,7 +807,6 @@ fun AUZEFAsistanApp(
         saveScheduledNotificationRules(prefs, next)
         rescheduleAllNotificationRules(context, next)
     }
-
     fun updateCategories(next: List<String>) {
         val cleaned = next.map { it.trim() }.filter { it.isNotBlank() && it != "Tümü" }.distinct()
         val finalCats = if (cleaned.isEmpty()) defaultCategories() else cleaned
@@ -892,23 +817,16 @@ fun AUZEFAsistanApp(
         if (newCategory !in finalCats) newCategory = finalCats.first()
         if (aiCategory !in finalCats) aiCategory = finalCats.first()
     }
-
     fun togglePinnedCategoryTab(cat: String) {
-        val updated = if (cat in pinnedTabCategories) {
-            pinnedTabCategories.filterNot { it == cat }
-        } else {
-            (pinnedTabCategories + cat).distinct()
-        }
+        val updated = if (cat in pinnedTabCategories) pinnedTabCategories.filterNot { it == cat } else (pinnedTabCategories + cat).distinct()
         pinnedTabCategories = updated
         savePinnedTabCategories(prefs, updated)
         if (categoryFilter == cat && cat !in updated) categoryFilter = "Tümü"
         if (feedCategoryFilter == cat && cat !in updated) feedCategoryFilter = "Tümü"
     }
-
     fun incrementOpenCount(id: String) {
         updateSources(sources.map { if (it.id == id) it.copy(openCount = it.openCount + 1) else it })
     }
-
     fun openUrl(rawUrl: String) {
         try {
             val normalized = normalizeUrl(rawUrl)
@@ -921,7 +839,6 @@ fun AUZEFAsistanApp(
             }
         }
     }
-
     fun copyToClipboard(txt: String, label: String = "Kopyalandı") {
         try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -930,18 +847,16 @@ fun AUZEFAsistanApp(
         } catch (_: Exception) {
         }
     }
-
-    fun shareText(txt: String) {
+    fun shareText(txt: String, title: String = "Paylaş") {
         try {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, txt)
             }
-            context.startActivity(Intent.createChooser(send, "Paylaş"))
+            context.startActivity(Intent.createChooser(send, title))
         } catch (_: Exception) {
         }
     }
-
     fun triggerUpdateCheck() {
         showUpdateDialog = true
         isCheckingUpdate = true
@@ -950,7 +865,6 @@ fun AUZEFAsistanApp(
             isCheckingUpdate = false
         }
     }
-
     fun requestSummary(item: FeedItem) {
         if (apiKey.isBlank()) {
             Toast.makeText(context, "Özet için ayarlardan Gemini API anahtarı girin", Toast.LENGTH_SHORT).show()
@@ -966,19 +880,12 @@ fun AUZEFAsistanApp(
         }
     }
 
-    val latestBySource = remember(feedItems) {
-        feedItems.groupBy { it.sourceId }.mapValues { it.value.firstOrNull() }
-    }
-
+    val latestBySource = remember(feedItems) { feedItems.groupBy { it.sourceId }.mapValues { it.value.firstOrNull() } }
     val topUsedCategories = remember(sources, categories) {
         val usageMap = sources.groupBy { it.category }.mapValues { entry -> entry.value.sumOf { it.openCount } }
         categories.sortedByDescending { usageMap[it] ?: 0 }
     }
-
-    val quickCategoryTabs = remember(pinnedTabCategories, categories) {
-        pinnedTabCategories.filter { it in categories }
-    }
-
+    val quickCategoryTabs = remember(pinnedTabCategories, categories) { pinnedTabCategories.filter { it in categories } }
     val updateAvailable = releaseInfo?.hasUpdate == true
     val totalDailyNotifs = scheduledRules.filter { it.enabled }.sumOf { it.times.size }
 
@@ -1008,11 +915,8 @@ fun AUZEFAsistanApp(
                 actions = {
                     IconButton(onClick = {
                         val built = buildQuizSession(quizBank, wrongQuestionIds, "FIVE_PER_COURSE")
-                        if (built != null) {
-                            activeQuizSession = built
-                        } else {
-                            Toast.makeText(context, "Soru havuzu boş", Toast.LENGTH_SHORT).show()
-                        }
+                        if (built != null) activeQuizSession = built
+                        else Toast.makeText(context, "Soru havuzu boş", Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(Icons.Default.Quiz, contentDescription = "Test Başlat", tint = themeStyle.primary)
                     }
@@ -1556,9 +1460,7 @@ fun AUZEFAsistanApp(
                                     ) {
                                         Text("Derslere Ekle", fontSize = 11.sp)
                                     }
-                                    OutlinedButton(onClick = { openUrl(sug.url) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                                        Text("Aç", fontSize = 11.sp)
-                                    }
+                                    OutlinedButton(onClick = { openUrl(sug.url) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Aç", fontSize = 11.sp) }
                                 }
                             }
                         }
@@ -1684,9 +1586,7 @@ fun AUZEFAsistanApp(
                         ) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Tam saatli alarm izni kapalı; Android saatleri birleştirebilir.", color = themeStyle.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                OutlinedButton(onClick = { openExactAlarmSettings(context) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                                    Text("Tam Saatli Alarm İzni Ver", fontSize = 10.sp)
-                                }
+                                OutlinedButton(onClick = { openExactAlarmSettings(context) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Tam Saatli Alarm İzni Ver", fontSize = 10.sp) }
                             }
                         }
                     }
@@ -1706,9 +1606,7 @@ fun AUZEFAsistanApp(
                                 }, 12, 0, true).show()
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Saat Ekle", fontSize = 10.sp)
-                        }
+                        ) { Text("Saat Ekle", fontSize = 10.sp) }
                     }
                     if (ruleMode == "QUIZ") {
                         Button(onClick = { quizFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
@@ -2490,7 +2388,7 @@ private fun normalizeUrl(raw: String): String {
     return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
 }
 
-private fun extractFirstUrl(text: String): String? = Regex("https?://[^\s]+").find(text)?.value
+private fun extractFirstUrl(text: String): String? = Regex("""https?://\S+""").find(text)?.value
 
 private suspend fun fetchAllFeedItems(sources: List<StudySourceItem>): List<FeedItem> = withContext(Dispatchers.IO) {
     val rssSources = sources.filter { it.rssUrl.isNotBlank() }
@@ -2640,7 +2538,7 @@ private suspend fun summarizeStudyItemWithGemini(apiKey: String, item: FeedItem)
 
 private suspend fun fetchAiStudySuggestions(apiKey: String, topic: String, category: String): List<StudySourceItem> = withContext(Dispatchers.IO) {
     try {
-        val prompt = "AUZEF ve tarih çalışması için '$category' kategorisinde '$topic' konusunda en fazla 4 güvenilir web kaynağı öner. Sadece JSON dizisi döndür: [{"title":"Ad","url":"https://...","note":"Açıklama"}]"
+        val prompt = "AUZEF ve tarih çalışması için '$category' kategorisinde '$topic' konusunda en fazla 4 güvenilir web kaynağı öner. Sadece JSON dizisi döndür: [{\"title\":\"Kaynak\",\"url\":\"https://...\",\"note\":\"Açıklama\"}]"
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$apiKey")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
