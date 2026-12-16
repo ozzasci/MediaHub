@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Html
 import android.util.Xml
 import android.widget.Toast
@@ -316,6 +317,113 @@ data class AppReleaseInfo(
     val hasUpdate: Boolean
 )
 
+private fun canUseExactAlarms(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.canScheduleExactAlarms()
+    } else {
+        true
+    }
+}
+
+private fun openExactAlarmSettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Ayarlar > Alarmlar ve hatırlatıcılar menüsünden izin verin", Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+private suspend fun dispatchScheduledRuleNow(
+    context: Context,
+    prefs: SharedPreferences,
+    rule: ScheduledNotificationRule,
+    slotTime: String
+) {
+    val notifUniqueId = "${rule.id}_${slotTime}_${System.nanoTime()}".hashCode()
+    when (rule.mode) {
+        "QUIZ" -> {
+            val bank = loadQuizBank(prefs)
+            if (bank.isNotEmpty()) {
+                val wrongIds = loadWrongQuestionIds(prefs)
+                val candidatePool = when (rule.quizStrategy) {
+                    "WRONG_ONLY" -> bank.filter { it.id in wrongIds }.ifEmpty { bank }
+                    else -> bank
+                }
+                val selectedQ = candidatePool.random()
+                val letters = listOf("A", "B", "C", "D", "E")
+                val optionsText = selectedQ.options.mapIndexed { idx, opt ->
+                    "${letters.getOrElse(idx) { "${idx + 1}" }}) $opt"
+                }.joinToString("  ")
+
+                val strategyLabel = when (rule.quizStrategy) {
+                    "FIVE_PER_COURSE" -> "Karma Deneme"
+                    "WRONG_ONLY" -> "Yanlış Tekrarı"
+                    else -> "Rastgele Soru"
+                }
+
+                sendCustomScheduledNotification(
+                    context = context,
+                    title = "$strategyLabel ($slotTime) • ${selectedQ.subject}",
+                    body = "${selectedQ.question}\n$optionsText",
+                    targetUrl = null,
+                    quizId = selectedQ.id,
+                    quizStrategy = rule.quizStrategy,
+                    notifId = notifUniqueId
+                )
+            }
+        }
+        "NOTE" -> {
+            sendCustomScheduledNotification(
+                context = context,
+                title = "${rule.label} ($slotTime)",
+                body = rule.customMessage.ifBlank { "Hatırlatma zamanı geldi." },
+                targetUrl = null,
+                quizId = null,
+                quizStrategy = null,
+                notifId = notifUniqueId
+            )
+        }
+        else -> {
+            val sources = loadMediaSources(prefs)
+            val filteredSources = if (rule.categoryFilter == "Tümü") {
+                sources
+            } else {
+                sources.filter { it.category.equals(rule.categoryFilter, true) }
+            }
+            val headlines = fetchAllRssHeadlines(filteredSources)
+            val topHeadline = headlines.firstOrNull()
+            if (topHeadline != null) {
+                sendCustomScheduledNotification(
+                    context = context,
+                    title = "${rule.label} ($slotTime) • ${topHeadline.sourceTitle}",
+                    body = topHeadline.title,
+                    targetUrl = topHeadline.link,
+                    quizId = null,
+                    quizStrategy = null,
+                    notifId = notifUniqueId
+                )
+            } else {
+                sendCustomScheduledNotification(
+                    context = context,
+                    title = "${rule.label} ($slotTime)",
+                    body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
+                    targetUrl = null,
+                    quizId = null,
+                    quizStrategy = null,
+                    notifId = notifUniqueId
+                )
+            }
+        }
+    }
+}
+
 class ScheduledNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val prefs = context.getSharedPreferences("MediaHubPrefs", Context.MODE_PRIVATE)
@@ -329,7 +437,10 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         val ruleId = intent.getStringExtra("rule_id") ?: return
         val slotTime = intent.getStringExtra("slot_time") ?: ""
         val rule = rules.firstOrNull { it.id == ruleId } ?: return
-        if (!rule.enabled) return
+        if (!rule.enabled) {
+            cancelNotificationRuleSlots(context, rule)
+            return
+        }
 
         if (slotTime.isNotBlank()) {
             scheduleSingleTimeSlot(context, rule, slotTime)
@@ -342,88 +453,38 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
             return
         }
 
-        val notifUniqueId = "${rule.id}_$slotTime".hashCode()
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                when (rule.mode) {
-                    "QUIZ" -> {
-                        val bank = loadQuizBank(prefs)
-                        if (bank.isNotEmpty()) {
-                            val wrongIds = loadWrongQuestionIds(prefs)
-                            val candidatePool = when (rule.quizStrategy) {
-                                "WRONG_ONLY" -> bank.filter { it.id in wrongIds }.ifEmpty { bank }
-                                else -> bank
-                            }
-                            val selectedQ = candidatePool.random()
-                            val letters = listOf("A", "B", "C", "D", "E")
-                            val optionsText = selectedQ.options.mapIndexed { idx, opt ->
-                                "${letters.getOrElse(idx) { "${idx + 1}" }}) $opt"
-                            }.joinToString("  ")
-
-                            val strategyLabel = when (rule.quizStrategy) {
-                                "FIVE_PER_COURSE" -> "Karma Deneme"
-                                "WRONG_ONLY" -> "Yanlış Tekrarı"
-                                else -> "Rastgele Soru"
-                            }
-
-                            sendCustomScheduledNotification(
-                                context = context,
-                                title = "$strategyLabel ($slotTime) • ${selectedQ.subject}",
-                                body = "${selectedQ.question}\n$optionsText",
-                                targetUrl = null,
-                                quizId = selectedQ.id,
-                                quizStrategy = rule.quizStrategy,
-                                notifId = notifUniqueId
-                            )
-                        }
-                    }
-                    "NOTE" -> {
-                        sendCustomScheduledNotification(
-                            context = context,
-                            title = "${rule.label} ($slotTime)",
-                            body = rule.customMessage.ifBlank { "Hatırlatma zamanı geldi." },
-                            targetUrl = null,
-                            quizId = null,
-                            quizStrategy = null,
-                            notifId = notifUniqueId
-                        )
-                    }
-                    else -> {
-                        val sources = loadMediaSources(prefs)
-                        val filteredSources = if (rule.categoryFilter == "Tümü") {
-                            sources
-                        } else {
-                            sources.filter { it.category.equals(rule.categoryFilter, true) }
-                        }
-                        val headlines = fetchAllRssHeadlines(filteredSources)
-                        val topHeadline = headlines.firstOrNull()
-                        if (topHeadline != null) {
-                            sendCustomScheduledNotification(
-                                context = context,
-                                title = "${rule.label} ($slotTime) • ${topHeadline.sourceTitle}",
-                                body = topHeadline.title,
-                                targetUrl = topHeadline.link,
-                                quizId = null,
-                                quizStrategy = null,
-                                notifId = notifUniqueId
-                            )
-                        } else {
-                            sendCustomScheduledNotification(
-                                context = context,
-                                title = "${rule.label} ($slotTime)",
-                                body = "${rule.categoryFilter} kategorisindeki güncel akışı inceleyin.",
-                                targetUrl = null,
-                                quizId = null,
-                                quizStrategy = null,
-                                notifId = notifUniqueId
-                            )
-                        }
-                    }
-                }
+                dispatchScheduledRuleNow(context, prefs, rule, slotTime.ifBlank { "Now" })
             } finally {
                 pendingResult.finish()
             }
+        }
+    }
+}
+
+private fun buildSlotPendingIntent(context: Context, ruleId: String, timeStr: String): PendingIntent {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val requestCode = "${ruleId}_$timeStr".hashCode()
+    val intent = Intent(context, ScheduledNotificationReceiver::class.java).apply {
+        putExtra("rule_id", ruleId)
+        putExtra("slot_time", timeStr)
+    }
+    return PendingIntent.getBroadcast(
+        context,
+        requestCode,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+}
+
+private fun cancelNotificationRuleSlots(context: Context, rule: ScheduledNotificationRule) {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    rule.times.distinct().forEach { timeStr ->
+        try {
+            alarmManager.cancel(buildSlotPendingIntent(context, rule.id, timeStr))
+        } catch (_: Exception) {
         }
     }
 }
@@ -434,17 +495,7 @@ private fun scheduleSingleTimeSlot(context: Context, rule: ScheduledNotification
     val minute = parts.getOrNull(1)?.toIntOrNull() ?: return
 
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val requestCode = "${rule.id}_$timeStr".hashCode()
-    val intent = Intent(context, ScheduledNotificationReceiver::class.java).apply {
-        putExtra("rule_id", rule.id)
-        putExtra("slot_time", timeStr)
-    }
-    val pendingIntent = PendingIntent.getBroadcast(
-        context,
-        requestCode,
-        intent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
+    val pendingIntent = buildSlotPendingIntent(context, rule.id, timeStr)
 
     if (!rule.enabled) {
         alarmManager.cancel(pendingIntent)
@@ -905,6 +956,19 @@ fun MediaHubApp(
     }
 
     fun updateScheduledRules(next: List<ScheduledNotificationRule>) {
+        val oldById = scheduledRules.associateBy { it.id }
+        val nextIds = next.map { it.id }.toSet()
+
+        // Kaldırılan kuralların ve değişen eski saat slotlarının alarmlarını iptal et
+        scheduledRules.filterNot { it.id in nextIds }.forEach { removed ->
+            cancelNotificationRuleSlots(context, removed.copy(enabled = false))
+        }
+        next.forEach { updated ->
+            oldById[updated.id]?.times?.filterNot { it in updated.times }?.forEach { droppedTime ->
+                scheduleSingleTimeSlot(context, updated.copy(enabled = false), droppedTime)
+            }
+        }
+
         scheduledRules = next
         saveScheduledNotificationRules(prefs, next)
         rescheduleAllNotificationRules(context, next)
@@ -2337,6 +2401,8 @@ fun MediaHubApp(
         var bulkQuizJson by remember { mutableStateOf("") }
         var showAddQuestionForm by remember { mutableStateOf(false) }
 
+        val exactAlarmAllowed = canUseExactAlarms(context)
+
         val dayOptions = listOf(
             Calendar.MONDAY to "Pzt",
             Calendar.TUESDAY to "Sal",
@@ -2356,6 +2422,29 @@ fun MediaHubApp(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (!exactAlarmAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Surface(
+                            color = Color(0xFFF59E0B).copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(10.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "Tam saatli alarm izni kapalı; Android gün içi saatleri birleştirebilir.",
+                                    color = themeStyle.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                OutlinedButton(
+                                    onClick = { openExactAlarmSettings(context) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Tam Saatli Alarm İzni Ver", fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
                     Text("Bildirim Türü:", color = themeStyle.textSecondary, fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = ruleMode == "QUIZ", onClick = { ruleMode = "QUIZ" }, label = { Text("Test Sorusu", fontSize = 11.sp) })
@@ -2661,6 +2750,37 @@ fun MediaHubApp(
                         Text("Çoklu Saatli Alarmı Kaydet (${timeSlots.size} Saat)")
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            val previewRule = ScheduledNotificationRule(
+                                id = "preview_rule",
+                                label = newRuleLabel.trim().ifBlank { "Medya Hub" },
+                                times = timeSlots.ifEmpty { listOf("10:00") },
+                                daysOfWeek = selectedDays,
+                                mode = ruleMode,
+                                quizStrategy = quizStrategy,
+                                categoryFilter = selectedCat,
+                                customMessage = customMsg.trim(),
+                                enabled = true
+                            )
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    dispatchScheduledRuleNow(context, prefs, previewRule, timeSlots.firstOrNull() ?: "Test")
+                                }
+                                Toast.makeText(context, "Test bildirimi gönderildi", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Send, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Şimdi Test Bildirimi Gönder", fontSize = 11.sp)
+                    }
+
                     if (scheduledRules.isNotEmpty()) {
                         Text("Kurulu Alarmlar (${scheduledRules.size}):", color = themeStyle.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         scheduledRules.forEach { r ->
@@ -2711,7 +2831,7 @@ fun MediaHubApp(
                                     )
                                     IconButton(
                                         onClick = {
-                                            scheduleSingleNotificationRule(context, r.copy(enabled = false))
+                                            cancelNotificationRuleSlots(context, r)
                                             updateScheduledRules(scheduledRules.filterNot { it.id == r.id })
                                         },
                                         modifier = Modifier.size(28.dp)
